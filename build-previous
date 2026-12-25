@@ -1,0 +1,49 @@
+#!/bin/bash
+# Build a volatile recovery HPS image from the sibling v0.5 build inputs.
+# This command builds files locally. It never opens the cable or the SD card.
+set -euo pipefail
+cd "$(dirname "$0")"
+top=$(realpath "${1:-../de25-nano-debian}")
+src=$top/work/u-boot-socfpga
+rev=d0f8813fd6bf8191d49c8b8d2035ffd2ae10c413
+debian=eba10ac43952349815d018ecd49f58de5f0647df
+sof=$top/work/fpga/base/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55/output_files/baseline_a55.sof
+mkdir -p work
+dir=$(mktemp -d "$PWD/work/previous.XXXXXXXX")
+echo "Build directory: $dir"
+git -C "$src" archive "$rev" | tar -x -C "$dir"
+for p in qspi-flash phy-address; do
+    git -C "$top" show "$debian:u-boot/$p.patch" | patch -s -p1 -d "$dir"
+done
+git -C "$top" show "$debian:u-boot/de25-nano.fragment" > "$dir/board.fragment"
+cp "$sof" "$dir/base.sof"
+epoch=$(git -C "$src" log -1 --format=%ct "$rev")
+docker run --pull=never --rm --network=none --user "$(id -u):$(id -g)" \
+    -v "$dir:/build" -w /build -e HOME=/build -e SOURCE_DATE_EPOCH="$epoch" \
+    de25-nano-uboot sh -euc '
+    make -s socfpga_agilex5_de25_nano_defconfig
+    scripts/kconfig/merge_config.sh -m .config board.fragment
+    scripts/config --set-str SPL_FS_LOAD_PAYLOAD_NAME u-boot-previous.itb
+    scripts/config --set-str LOCALVERSION "-previous"
+    make -s olddefconfig
+    grep -Fx CONFIG_SPL_FS_LOAD_PAYLOAD_NAME=\"u-boot-previous.itb\" .config
+    grep -Fx CONFIG_SYS_MMCSD_FS_BOOT_PARTITION=1 .config
+    grep -Fx CONFIG_SPL_FS_FAT=y .config
+    if grep -q "^CONFIG_SOCFPGA_RSU_MULTIBOOT=y" .config; then exit 1; fi
+    make -s -j12 spl/u-boot-spl-dtb.hex
+    strings spl/u-boot-spl.bin | grep -Fx u-boot-previous.itb
+'
+(
+    cd "$dir"
+    "$top/fpga/q" quartus_pfg -c base.sof previous.rbf \
+        -o hps_path=spl/u-boot-spl-dtb.hex -o hps=on
+    "$top/fpga/q" quartus_pfg -i previous.hps.rbf
+)
+# Require the complete v0.5 CMF and HPIO prefix, before the SPL container.
+prefix=$(head -c $((0xae000)) "$dir/previous.hps.rbf" | sha256sum)
+if [[ ${prefix%% *} != 39ae82f4fa4f0f427aecf7e91bc2827b131408f3079b15f39787a5c4124279d7 ]]; then
+    echo "Unexpected configuration firmware or HPS I/O settings" >&2
+    exit 1
+fi
+./de25-nano-jtag boot --simulate "$dir/previous.hps.rbf"
+sha256sum "$dir/previous.hps.rbf"

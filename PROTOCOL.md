@@ -378,6 +378,26 @@ There was no write-on-boot.rpd before or after the test. The temporary
 image and installed flash shared the same HPS I/O hash. A different
 image needs a separate compatibility check before allowing phase 2.
 
+## Factory or damaged QSPI contents
+
+The following is inferred from the boot script. The hardware trials used
+working project flash. A volatile HPS load requires the SDM to respond
+over JTAG. It can supply phase 1 without repairing the stored image.
+Full U-Boot and Debian still require working SD boot files in this setup.
+
+In the sibling project's `packages/boot/boot.cmd`, a nonzero QSPI clock
+indicates direct flash access. If the script reads flash successfully,
+it expects HPIO at 0x200000. The factory image has IO there instead
+(see `how-it-works.md`), so the script skips the core even if it matches
+the temporary HPS image. If the probe or read fails the script attempts
+the core unchecked. With SDM ownership it skips the core and a pending
+`write-on-boot.rpd` can trigger a flash write. Check for that file first.
+
+A possible JTAG-specific boot path would associate the temporary HPS
+image's HPS I/O hash with this boot only, check the SD core against it
+and exclude the flash update path. Keep the normal QSPI boot checks
+intact. A persistent SD marker alone could go stale on the next power-on.
+
 ## 15 MHz transfer and recovery from a stalled restart
 
 The restart **before** the fast trial differed from the initial reboot

@@ -1,4 +1,5 @@
 """Offline tests. Exercise the generated FTDI bytes without opening libusb."""
+import random
 import struct
 import unittest
 from unittest.mock import Mock, patch
@@ -74,11 +75,38 @@ class BootTests(unittest.TestCase):
         self.assertEqual(cable.chip.offset, 4096)
 
     def test_command_5_delayed_response(self, sleep):
+        for poll, previous in ((770, 2), (2110, 0)):  # Quartus and standalone
+            with self.subTest(poll=poll):
+                loader = Loader(Mock(), [FPGA])
+                replies = [0]*(poll-2) + [previous, 3] + [62]*(-poll % 128)
+                batches = [replies[i:i+128] for i in range(0, len(replies), 128)]
+                loader.scans = Mock(side_effect=[[]] + batches)
+                self.assertEqual(loader.command([0x200000005]), [0])
+                self.assertEqual([c.kwargs['select'] for c in loader.scans.call_args_list[1:]],
+                                 [True] + [False]*(len(batches)-1))
+
+    def test_live_flow(self, sleep):
+        # Replay the standalone flow replies without storing a firmware image.
+        image = random.Random(25).randbytes(0xd4000)
+        offsets = [0, 0x1000, 0x3000, 0x7000, 0xf000, 0x1f000, 0x3f000,
+                   0x69040, 0x6a040, 0x6c040, 0x74040, 0x84040, 0xa4040,
+                   0xae040, 0xb0040, 0xc0040, 0xd4000]
+        sizes = [4096, 8192, 16384, 32768, 65536, 131072, 262144, 131072,
+                 65536, 32768, 65536, 131072, 196544, 131072, 65536, 81856]
+        busy = {0x69040, 0x6a040, 0x6c040, 0xae040, 0xb0040}
+        replies = []
+        for pos in offsets:
+            if pos in busy:
+                replies.extend([[pos | 1], [pos | 1]])
+            replies.append([pos])
         loader = Loader(Mock(), [FPGA])
-        loader.scans = Mock(side_effect=[[]] + [[0]*128]*6 + [[2, 3]+[62]*126])
-        self.assertEqual(loader.command([0x200000005]), [0])
-        self.assertEqual([c.kwargs['select'] for c in loader.scans.call_args_list[1:]],
-                         [True] + [False]*6)
+        loader.scans = Mock(side_effect=replies)
+        loader.block = Mock()
+        loader.command = Mock(return_value=[0x6000, 0, 0x1a0300, 0xc0000089, 1, 0, 15])
+        self.assertEqual(loader.transfer(image)[4], 1)
+        self.assertEqual(loader.block.call_count, len(sizes))
+        for call, start, size in zip(loader.block.call_args_list, offsets, sizes):
+            self.assertEqual(call.args[0], image[start:start+size])
 
     def test_timeouts(self, sleep):
         loader = Loader(Mock(), [FPGA])

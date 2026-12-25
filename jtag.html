@@ -55,41 +55,118 @@ details p{margin-top:8px}
 <small>Interactive field guide</small>
 </header>
 <nav aria-label="Chapters">
-<button aria-current="step"><b>01</b>The board</button>
-<button><b>02</b>One bit</button>
-<button><b>03</b>Commands</button>
-<button><b>04</b>Booting</button>
+<button aria-current="step"><b>01</b>Hardware</button>
+<button><b>02</b>Layers</button>
+<button><b>03</b>Booting</button>
+<button><b>04</b>Wire detail</button>
 </nav>
 
 <section>
-<h1>How can a PC talk to a stopped chip?</h1>
-<p>Inside the Agilex 5 chip, a small hardware controller can answer the PC even when the Arm processor is stuck. Its <strong>JTAG test access port</strong> uses four signal wires. Three go into the chip. One brings the answer back.</p>
+<h1>Two chips. Two different links.</h1>
+<p>Follow the cable from the PC. It ends at the <strong>FTDI FT4232H</strong>, a USB adapter chip on the board. A second link runs across the circuit board from the FTDI adapter to the <strong>Altera Agilex 5</strong>, the big chip containing the Arm processors and FPGA.</p>
 <figure>
 <div class="controls" id="paths">
-<button aria-pressed="true">JTAG</button><button aria-pressed="false">Serial console</button>
+<button aria-pressed="true">Ask for status</button><button aria-pressed="false">Listen to the console</button>
 </div>
-<svg id="board" role="img" aria-label="A PC connects by USB to the FTDI chip on the DE25-Nano. The FTDI chip connects to the Agilex 5 by JTAG or a separate serial link."></svg>
+<svg id="board" role="img" aria-label="The PC uses USB to reach the FTDI adapter, which uses JTAG to reach the Agilex 5."></svg>
 <p class="explain" id="route" aria-live="polite"></p>
 </figure>
-<aside><strong>Which part is Altera’s?</strong> USB-Blaster III is Altera’s name for the programming adapter. Terasic built it onto this board using an FTDI FT4232H chip. JTAG itself is an industry standard, IEEE 1149.1, originally designed to test connections on assembled boards.</aside>
+<aside><strong>Where is the USB-Blaster III?</strong> That’s Altera’s name for the programming adapter. On this board, Terasic built it in using the FTDI chip and supporting circuitry. The extra link labelled JTAG is a way of communicating with hardware inside the Agilex 5. There is no third “JTAG chip” between them.</aside>
 </section>
 
 <section hidden>
-<h1>What happens on one clock tick?</h1>
-<p>Inside the chip, a <strong>shift register</strong> is a row of tiny storage cells. Each holds one bit. In shift mode, one clock tick moves every bit one place to the right. A fresh bit enters as the last one leaves.</p>
+<h1>Who understands which protocol?</h1>
+<p><strong>Read down for the software.</strong> The PC turns a job into register operations, then FTDI commands, then USB transfers. <strong>Read up for the hardware.</strong> The FT4232H receives the USB bytes and generates JTAG signals. The Agilex 5 responds to those signals.</p>
+<figure>
+<div class="controls" id="ops"><button aria-pressed="true">Ask for status</button><button aria-pressed="false">Send an image</button><button aria-pressed="false">Debug Arm</button></div>
+<div id="operation" aria-live="polite">
+<p id="job"></p>
+<div class="pair">
+<div class="owner"><small>Altera</small><strong>Agilex 5</strong></div>
+<div>
+<div class="level"><strong id="protocol"></strong><span id="meaning"></span></div>
+<div class="level"><strong>JTAG · Register access</strong><span id="jtag"></span></div>
+</div>
+</div>
+<div class="pair">
+<div class="owner"><small>FTDI</small><strong>FT4232H</strong></div>
+<div>
+<div class="level"><strong>FTDI commands · MPSSE</strong><span>The PC describes a sequence of signals to generate and bits to read back. The FT4232H’s hardware engine (MPSSE) executes that sequence without knowing its purpose.</span></div>
+<div class="level"><strong>USB · Byte transport</strong><span>The PC sends those FTDI commands as bytes over the USB cable. The FT4232H returns the sampled bits in USB packets.</span></div>
+</div>
+</div>
+<p id="answer"></p>
+</div>
+</figure>
+<aside><strong>Why separate them?</strong> Another brand of adapter could require different USB commands while producing exactly the same JTAG signals. A different FPGA could use the same JTAG rules but give its registers entirely different meanings.</aside>
+<details><summary>What does JTAG itself specify?</summary>
+<p>JTAG is the common name for IEEE 1149.1, originally designed for testing connections on assembled boards. Each test access port (TAP) has a small hardware controller. Its instruction register selects a function. The selected data register is where information goes in and out. A register is a row of bits held in hardware.</p>
+<p>JTAG defines how to select, read and update those registers. Altera defines which register reaches its configuration hardware. For our status request the PC selects FPGA instruction <code>0x201</code>, sends SDM command <code>4</code>, then selects FPGA instruction <code>0x202</code> to read the reply. Those numbers belong to different layers.</p>
+</details>
+<details><summary>Why did our scan report two devices?</summary>
+<p>There are two JTAG ports inside the Agilex 5. On our running board one identified the Arm CoreSight debug hardware and one identified the FPGA. They share the same physical connection, arranged in a chain. The loader can put the unused port into bypass. The Arm port can disappear during reconfiguration, so the loader checks the chain again.</p>
+</details>
+</section>
+<style>
+#job{font-size:clamp(18px,2.4vw,23px);font-weight:750;line-height:1.25;margin:18px 0 12px}
+.pair{display:grid;grid-template-columns:clamp(105px,18%,156px) 1fr;margin-top:6px;gap:6px;font-size:16px}
+.owner{display:grid;align-content:center;justify-items:center;background:var(--a);color:var(--paper);border-radius:8px}
+.owner strong{font-size:19px}.owner small{color:inherit}
+.pair+.pair .owner{background:var(--ink)}
+.level{background:var(--face);padding:10px 16px}
+.level:first-child{border-radius:8px 8px 0 0}
+.level+.level{border-top:1px solid var(--line);border-radius:0 0 8px 8px}
+.level strong{display:block;color:var(--a);margin-bottom:2px}
+.pair+.pair .level strong{color:var(--ink)}
+#answer{margin:14px 0 0;font-size:16px}
+@media(max-width:580px){
+ .pair{grid-template-columns:1fr;gap:2px;margin-top:10px}
+ .owner{display:flex;align-items:center;gap:8px;padding:6px 12px}
+ .owner strong{font-size:16px}
+ .level{padding:10px 12px}
+}
+</style>
+<section hidden>
+<h1>Where does the boot image come from?</h1>
+<p>The <strong>hard processor system (HPS)</strong> is the Arm side of the Agilex 5. On our board it starts before the programmable FPGA logic is loaded. Switch between the two sources for the HPS image. Watch the two dates in the console.</p>
+<figure>
+<div class="controls" id="sources"><button aria-pressed="true">Power on · QSPI</button><button aria-pressed="false">Temporary · JTAG</button></div>
+<div id="boot" aria-live="polite">
+<div class="source"><strong id="origin"></strong><span id="image"></span></div>
+<div class="bootline"><strong>Agilex 5 · SDM</strong><span>The Secure Device Manager sets up memory pins, copies the small bootloader (SPL) into on-chip RAM and releases the Arm core from reset.</span></div>
+<div class="bootline"><strong>Arm · SPL</strong><span>U-Boot’s first stage reads hardware settings, configures pins and clocks, brings up 1 GiB of external RAM and loads <code>u-boot.itb</code> from SD.</span></div>
+<div class="bootline"><strong>SD card</strong><span>Trusted Firmware starts full U-Boot. The SD boot script loads the compatible <code>timing</code> FPGA design. U-Boot then starts Debian from the card.</span></div>
+<div class="terminal"><small>Serial console · build dates observed</small><div>U-Boot SPL &nbsp; <b id="banner"></b></div><div>U-Boot &nbsp;&nbsp;&nbsp;&nbsp; Jun 27 2025</div></div>
+</div>
+</figure>
+<aside id="caution"></aside>
+<details><summary>What if QSPI contains the factory image?</summary>
+<p>The temporary load can supply the processor configuration and SPL independently of the stored image, provided the SDM is responsive. Our SD script still reads flash to check the FPGA design. A readable factory header would cause it to skip our core. A JTAG-aware check should compare the core with the temporary configuration. The factory and corrupted-flash cases remain open.</p>
+</details>
+</section>
+<section hidden>
+<h1>What happens on the JTAG wires?</h1>
+<p>Zoom in on the link between the FT4232H and the Agilex 5. Imagine the Agilex 5 has a four-bit answer ready in a row of storage cells called a <strong>shift register</strong>. Each tick moves the row one place right. The FTDI adapter supplies one new bit and receives one old bit.</p>
+<div class="directions">
+<strong>FT4232H → Agilex 5</strong><span><b>TCK</b> provides the clock. <b>TMS</b> tells the JTAG controller what state to enter next. <b>TDI</b> carries one input bit per shift.</span>
+<strong>Agilex 5 → FT4232H</strong><span><b>TDO</b> returns one output bit per shift.</span>
+</div>
 <figure>
 <div class="spread"><small id="tick"></small><div class="controls" style="margin:0"><button id="reset">Start over</button><button id="pulse" class="go">Tick once →</button></div></div>
 <div class="shift" aria-hidden="true">
 <div><small>TDI</small><div id="incoming">0</div></div>
-<div class="register"><small>Inside the chip</small><div id="cells"></div></div>
+<div class="register"><small>Inside Agilex 5</small><div id="cells"></div></div>
 <div><small>TDO</small><div id="outgoing">–</div></div>
 </div>
 <div class="spread"><div>Bits received in order &nbsp; <code id="received"></code></div><code id="tms"></code></div>
 <p class="explain" id="shiftNote" aria-live="polite"></p>
 </figure>
-<aside><strong>Why four wires?</strong> TDI carries the incoming bit and TDO carries the outgoing bit. TCK is the clock. On each rising edge the chip also reads TMS, a control bit that tells its controller whether to keep shifting or change state. This example starts after the chip has captured a value.</aside>
+<aside><strong>Who generates the ticks?</strong> The PC sends a batch of commands over USB. The FTDI adapter’s clock engine generates the individual ticks. In our fast transfer it produced 15 million per second. The buttons here slow a simplified example down to one tick per click.</aside>
 </section>
 <style>
+.directions{display:grid;grid-template-columns:auto 1fr;gap:8px 20px;margin-top:18px;font-size:16px}
+.directions strong{color:var(--a)}.directions strong:last-of-type{color:var(--b)}
+@media(max-width:560px){.directions{grid-template-columns:1fr}}
 .shift{display:grid;grid-template-columns:1fr 4.8fr 1fr;gap:6%;text-align:center;margin:28px auto;max-width:700px}
 .shift small{display:block;margin-bottom:8px}
 #cells{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
@@ -103,44 +180,6 @@ details p{margin-top:8px}
 @keyframes slide{from{transform:translateX(-50%)}}
 @media(max-width:480px){.shift small{font-size:10px;letter-spacing:.02em}.shift{margin:20px auto}.spread{font-size:14px}}
 </style>
-<section hidden>
-<h1>How do bits become a command?</h1>
-<p>The chip has an <strong>instruction register</strong> that selects a function, and a <strong>data register</strong> for that function. The PC steers the JTAG controller with TMS to choose which register to shift through the same wires.</p>
-<figure>
-<div class="controls" id="ops"><button aria-pressed="true">Identify</button><button aria-pressed="false">Ask for status</button><button aria-pressed="false">Send an image</button></div>
-<div class="switch" id="switch" role="img">
-<b>TDI →</b>
-<div><span>Device ID</span><span>SDM command</span><span>Image data</span></div>
-<b>→ TDO</b>
-</div>
-<p class="selection" id="selection"></p>
-<div class="lanes" id="operation" aria-live="polite"></div>
-</figure>
-<aside><strong>Where does a command take effect?</strong> The controller first captures a value, then shifts bits, then updates the selected register. A write can take effect at that update. JTAG defines the steps. Altera defines what its configuration instructions mean. Reading an ID leaves the running system alone. Sending a new image interrupts it.</aside>
-<details><summary>Why did we see two devices inside one chip?</summary>
-<p>Two test access ports can be chained in series. Data enters the Arm debug port, passes through the FPGA port, and returns to the adapter. During an ID read, the FPGA’s 32 bits emerge first, then the Arm’s 32 bits. To address the FPGA alone, we put the Arm port in BYPASS so it passes data through one bit of storage.</p>
-<p>During configuration the Arm port disappeared from the chain. Our next ID scan then saw just the FPGA. The loader checks the chain again because this changes how many bits it must shift.</p>
-</details>
-</section>
-
-<section hidden>
-<h1>Where does the boot image come from?</h1>
-<p>In this board’s <strong>HPS-first</strong> setup, the Arm processor starts before the programmable FPGA logic is loaded. Switch the source below. Follow what changes, and what stays on the SD card.</p>
-<figure>
-<div class="controls" id="sources"><button aria-pressed="true">Power on · QSPI</button><button aria-pressed="false">Temporary · JTAG</button></div>
-<div id="boot" aria-live="polite">
-<div class="source"><strong id="origin"></strong><span id="image"></span></div>
-<div class="bootline"><strong>SDM</strong><span>The Secure Device Manager sets up memory pins, copies the small bootloader into on-chip RAM and releases the Arm core from reset.</span></div>
-<div class="bootline"><strong>Arm · SPL</strong><span>U-Boot’s first stage reads hardware settings, configures pins and clocks, brings up 1 GiB of external RAM and loads <code>u-boot.itb</code> from SD.</span></div>
-<div class="bootline"><strong>SD card</strong><span>Trusted Firmware starts full U-Boot. The SD boot script loads the compatible <code>timing</code> FPGA design. U-Boot then starts Debian from the card.</span></div>
-<div class="terminal"><small>Serial console · build dates observed</small><div>U-Boot SPL &nbsp; <b id="banner"></b></div><div>U-Boot &nbsp;&nbsp;&nbsp;&nbsp; Jun 27 2025</div></div>
-</div>
-</figure>
-<aside id="caution"></aside>
-<details><summary>What if QSPI contains the factory image?</summary>
-<p>The temporary load can supply the processor configuration and SPL independently of the stored image, provided the SDM is responsive. Our SD script still reads flash to check the FPGA design. A readable factory header would cause it to skip our core. A JTAG-aware check should compare the core with the temporary configuration. The factory and corrupted-flash cases remain open.</p>
-</details>
-</section>
 <footer><button id="prev">← Back</button><span id="page"></span><button id="next" class="go"></button></footer>
 <details><summary>About this guide &amp; sources</summary>
 <p>This is an offline model. The controls never access USB or change the board. Wiring is schematic. The four-bit example is deliberately small. IDs, register selections and boot banners come from our DE25-Nano captures. The 15 MHz transfer took 1.002 seconds from first to last USB bulk record, excluding the subsequent boot.</p>
@@ -148,29 +187,16 @@ details p{margin-top:8px}
 </details>
 </main>
 <style>
-.switch{display:flex;align-items:center;justify-content:center;gap:clamp(12px,4vw,50px);font:600 14px var(--mono);color:var(--a);padding-top:4px}
-.switch div{width:min(50%,260px);position:relative}
-.switch div:before,.switch div:after{content:"";height:67%;top:16.5%;width:1px;background:var(--muted);position:absolute}
-.switch div:before{left:0}.switch div:after{right:0}
-.switch span{display:block;background:var(--face);color:var(--muted);text-align:center;padding:4px 0;margin:4px 9%;position:relative;border-radius:4px}
-.switch span.on{background:var(--a);color:var(--paper)}
-.switch span.on:before,.switch span.on:after{content:"";height:3px;width:11%;background:var(--a);position:absolute;top:calc(50% - 1px)}
-.switch span.on:before{right:100%}.switch span.on:after{left:100%}
-.selection{font-size:14px;color:var(--muted);text-align:center;margin:8px auto 18px}
-@media(max-width:450px){.switch{font-size:12px;gap:4px}.switch div{width:60%}}
-.lanes,.source,.bootline{display:grid;grid-template-columns:minmax(126px,24%) 1fr;align-items:baseline;gap:10px 20px;font-size:16px}
-.lanes{grid-template-columns:minmax(140px,28%) 1fr;gap:16px 22px}
-.lanes strong,.bootline strong{color:var(--a)}
-.lanes code{display:block;margin-top:3px;color:var(--ink);font-size:14px}
-.lanes p{min-width:0}
+.source,.bootline{display:grid;grid-template-columns:minmax(126px,24%) 1fr;align-items:baseline;gap:10px 20px;font-size:16px}
+.bootline strong{color:var(--a)}
 .source{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:12px}
 .source strong{color:var(--b)}
 .bootline{padding:6px 0 10px}
 .bootline strong:before{content:"↓";margin-right:10px}
 .terminal{background:var(--face);border-radius:8px;padding:12px 18px;margin-top:8px;font:15px/1.6 var(--mono)}
 .terminal small{display:block;margin-bottom:5px}
-.terminal b,.lanes strong:last-of-type{color:var(--b)}
-@media(max-width:570px){.lanes,.bootline,.source{grid-template-columns:1fr;gap:4px}.lanes p+p,.lanes p+strong{margin-top:10px}.lanes code{display:inline;margin-left:8px}.terminal{font-size:13px;padding:10px}.terminal small{font-size:10px}}
+.terminal b{color:var(--b)}
+@media(max-width:570px){.bootline,.source{grid-template-columns:1fr;gap:4px}.terminal{font-size:13px;padding:10px}.terminal small{font-size:10px}}
 </style>
 <script>
 'use strict';
@@ -187,7 +213,7 @@ function show(i){
   });
   el('prev').disabled=i===0;
   el('page').textContent=(i+1)+' of 4';
-  el('next').textContent=['Shift a bit →','Choose a command →','Follow the boot →','Back to the board ↺'][i];
+  el('next').textContent=['See the layers →','Follow the boot →','Optional wire detail →','Back to the board ↺'][i];
   if(i===0) draw();
 }
 navigation.forEach((b,i)=>b.onclick=()=>show(i));
@@ -212,11 +238,11 @@ function shift(){
   el('received').textContent=output.padEnd(4,'·').split('').join(' ');
   el('pulse').disabled=tick===4;
   el('shiftNote').textContent=[
-    'Suppose the chip has captured 1101. The PC feeds in zeros. Which bit will come out first?',
+    'The Agilex 5 has captured 1101. The FTDI adapter will feed in zeros. Which bit will come out first?',
     'The rightmost 1 left on TDO. The new 0 entered on TDI. Both happened on the same tick.',
     'The next bit was 0. The two bits already sent are now in the adapter.',
     'The third bit was 1. Only one of the original four bits remains inside.',
-    'The last tick also set TMS high to leave shift mode. The PC received 1, 0, 1, 1, least significant bit first. Read as a number, that gives the original 1101.'
+    'The FTDI adapter drove TMS high on the last tick so the Agilex 5 controller left shift mode. The adapter received 1, 0, 1, 1, least significant bit first. That represents the original 1101.'
   ][tick];
 }
 el('pulse').onclick=()=>{if(tick<4)tick++;shift()};
@@ -225,33 +251,28 @@ shift();
 </script>
 <script>
 const ops=[
-  [
-    ['Select','IDCODE','After a JTAG reset, the ports on our board already select their identification registers. Resetting this interface leaves the Arm program running.'],
-    ['Shift','32 bits per port','The PC sends filler bits. At the same time, each port shifts out a number built into the chip.'],
-    ['Result','0x4362C0DD','That is the Agilex 5 FPGA ID we read. The Arm debug port also returned <code>0x4BA06477</code>. Neither answer required Linux.']
-  ],[
-    ['Select','IR 0x201','The FPGA instruction register (IR) selects the command input of the chip’s Secure Device Manager, or SDM.'],
-    ['Shift','Command 4','Through the data register, the PC sends a request for configuration status. The SDM processes the request.'],
-    ['Read back','IR 0x202','The PC selects the reply register and clocks out bits until a valid response arrives. In our run, seven words came back, including a flag showing configuration was complete.']
-  ],[
-    ['Request','IR 0x201','The PC sends command 5 to the Secure Device Manager (SDM) to request reconfiguration. It reads the reply through instruction 0x202, then checks which ports remain.'],
-    ['Transfer','IR 0x002','The PC selects the programming path and shifts a block of the HPS image into the chip. HPS means the hard processor system, the Arm side of the chip.'],
-    ['Check progress','IR 0x208','The SDM reports the next byte it needs. The PC resumes there, even if that means repeating part of the block. Our 15 MHz run took 18 blocks for 868,352 bytes.']
-  ]
+  ['Has configuration finished?',
+   'Altera · Configuration status',
+   'Our Python loader asks the Secure Device Manager (SDM) inside the Agilex 5 for its configuration status. The SDM understands this request even when Linux is silent.',
+   'The FTDI adapter drives the Agilex 5 JTAG controller to select a command register, write the request, then select a reply register and read it.',
+   'Our loader decoded seven words from the SDM. The configuration-done flag was set. Seeing Linux start still required a separate check on the serial console.'],
+  ['Can we start the Arm processors with a new image?',
+   'Altera · Temporary configuration',
+   'Our loader asks the Secure Device Manager (SDM) to accept an image. The SDM tells the loader how much data it has accepted after each block.',
+   'The FTDI adapter drives the Agilex 5 JTAG controller to switch between a register for sending image data and one for reading progress.',
+   'The SDM starts the Arm processor with the temporary image. The contents of the physical flash stay in place. Our Python loader used this path to recover a stalled restart.'],
+  ['Where has the Arm processor stopped?',
+   'Arm · CoreSight debug access',
+   'A hardware debugger can use the Arm debug hardware inside the Agilex 5 to inspect a halted core, if debug access is enabled. This uses a different destination from the configuration manager.',
+   'The FTDI adapter sends JTAG operations to the Arm debug port in the Agilex 5. The FPGA configuration port can simply pass bits through.',
+   'A debugger could match a program counter to a line of kernel source using the corresponding symbols. We identified the Arm debug port on this board. The Python boot loader does not implement a CPU debugger.']
 ];
 choices('ops',i=>{
-  const selection=['IDCODE selects the identification register.',
-    'Instruction 0x201 selects the command input. A later scan reads the reply.',
-    'Instruction 0x002 selects the image path during each block transfer.'][i];
-  el('selection').textContent=selection;
-  el('switch').setAttribute('aria-label','Selected data path from TDI to TDO. '+selection);
-  el('switch').querySelectorAll('span').forEach((span,j)=>span.classList.toggle('on',i===j));
-  el('operation').innerHTML=ops[i].map(([label,code,desc])=>
-    '<strong>'+label+'<code>'+code+'</code></strong><p>'+desc+'</p>').join('');
+  ['job','protocol','meaning','jtag','answer'].forEach((id,j)=>el(id).textContent=ops[i][j]);
 });
 choices('sources',i=>{
-  el('origin').textContent=i?'PC → JTAG':'QSPI flash';
-  el('image').textContent=i?'The PC sends a temporary HPS image over USB. It contains configuration firmware, hardware settings and U-Boot SPL.':'The board reads its stored HPS image from flash. It contains configuration firmware, hardware settings and U-Boot SPL.';
+  el('origin').textContent=i?'PC → FTDI → JTAG':'QSPI flash';
+  el('image').textContent=i?'The PC sends an HPS image over USB. The FTDI adapter transfers it over JTAG to the Agilex 5. The image carries configuration firmware, hardware settings and U-Boot SPL.':'The Secure Device Manager inside the Agilex 5 reads the HPS image from the board’s flash memory. It contains configuration firmware, hardware settings and U-Boot SPL.';
   el('banner').textContent=i?'Jun 27 2025':'Nov 26 2026';
   el('caution').innerHTML=i?
     '<strong>Only the first stage changed.</strong> The two SPL builds had different dates. Full U-Boot stayed the same because it came from SD. JTAG left QSPI intact. A power cycle returns to flash. One software restart stalled and another JTAG load recovered it.':
@@ -297,21 +318,21 @@ function draw(){
     s+='<circle cx="'+(pos+9)+'" cy="'+(mid-46)+'" r="2.4" fill="'+ink+'"/>';
     s+=text(pos+chip/2,mid-3,title)+text(pos+chip/2,mid+18,sub,'label');
   }
-  const wires=route?['To Arm','To PC']:['TCK','TMS','TDI','TDO'];
-  const names=['Clock','Control','Data in','Data out'];
+  const wires=route?['Keys','Text']:['Request','Reply'];
   wires.forEach((t,i)=>{
-    const y=mid+(i-(wires.length-1)/2)*(route?48:32)+6, back=i===wires.length-1;
+    const y=mid+(i-(wires.length-1)/2)*48+6, back=i===wires.length-1;
     s+=arrow(back?z:a,back?a:z,y,back?B:A);
-    s+=text(cx,y-7,t+(!route&&z-a>165?' · '+names[i]:''),'label '+(back?'return':'accent'));
+    s+=text(cx,y-7,t,'label '+(back?'return':'accent'));
   });
-  s+=text(cx,mid+93,route?'Serial link · 115200 baud':'JTAG · four signal wires','label');
+  s+=text(cx,mid+93,route?'Serial console link':'JTAG link','label');
   board.innerHTML=s;
 }
 choices('paths',i=>{
   route=i;
+  el('board').setAttribute('aria-label',i?'Serial console text travels from the Arm UART through the FTDI adapter to the PC.':'A request travels over USB from the PC to the FTDI adapter, then over JTAG to the Agilex 5. The reply comes back via the adapter.');
   el('route').innerHTML=i?
     '<strong>Listen to the Arm.</strong> The FTDI chip also has a separate serial channel (UART). It carries console text such as <code>DDR: init success</code> back to the PC. If the processor never starts, there may be nothing to print.':
-    '<strong>Talk to the hardware.</strong> Our Python loader asks the adapter to send a batch of bits. The FTDI chip generates the clock pulses, drives the wires and returns the answer over USB. At 15 MHz it produces 15 million clock ticks per second.';
+    '<strong>“Has configuration finished?”</strong> The PC asks. The FTDI adapter carries the request. The Secure Device Manager inside the Agilex 5 answers. The Arm cores can be stopped and Linux can be completely absent.';
   draw();
 });
 new ResizeObserver(draw).observe(el('board').parentElement);

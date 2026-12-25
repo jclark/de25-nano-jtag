@@ -338,6 +338,19 @@ needed to send the image. The recorder used the separate HPS UART.
   11,487,384 JTAG clocks, equivalent to 11.487 s at 1 MHz. First to
   last channel A bulk record took 11.615 s. The corresponding Quartus
   bulk interval was 1.604 s.
+  Decoding the MPSSE divisor commands (86) and counting clocks at each
+  setting gives the following breakdown. Quartus used divisor 1 for
+  bulk programming. The standalone loader kept divisor 29 throughout.
+
+  | Loader | Clocks at 1 MHz | Clocks at 15 MHz | Clock time | Resent RBF bytes |
+  |---|---:|---:|---:|---:|
+  | Standalone | 11,487,384 | 0 | 11.487 s | 552,832 |
+  | Quartus | 11,494 | 11,558,570 | 0.782 s | 565,120 |
+
+  The measured bulk intervals differ by a factor of 7.24. Clock time
+  assumes continuous shifting at each programmed rate. The remaining
+  0.128 s and 0.822 s respectively include gaps between shifts, USB
+  and device waits. They cannot be attributed to host CPU time alone.
 * The phase 1 status matched Quartus exactly. The Jun 27 SPL reported
   a cold reset, 1024 MiB of LPDDR4, successful calibration and init,
   then MMC1 and successful hashes for the boot configuration, BL31,

@@ -714,3 +714,47 @@ prompt. SSH confirmed a new Linux boot ID, zero failed units, timing
 core 0.14, PTP at 400 MHz and flash base 0.3. The SHA-256 hashes of
 fpga.rbf, u-boot.itb and boot.scr were unchanged. The session needed
 no power cycle or flash write.
+
+## Terasic FPGA-first factory image, offline verification
+
+The older `de25-fpga restore` test on 14 November recorded the backup
+as `saved-f2447995.rpd`. The current `de25-fpga flash-restore` searches
+the mounted FAT partition for that naming pattern when no path is given.
+The current test card has no such file. The archived 16 MiB readback
+in `../de25-nano-notes/factory/factory-readback.bin.xz` decompresses
+to the same bytes as `../de25-nano-notes/flash/factory-readback.bin`.
+CRC32 is `f2447995`. SHA-256 is
+`165afd94489af66ba86160d47b3d404263b4cb4a0c10a7a2a007a4f340cb7fc6`.
+Reversing the bits in each byte of the payload starting at byte 162
+of Terasic's `factory-golden_top_hps.jic` reproduced that entire readback.
+
+The factory flash contains four identical CMF slots padded to 512 KiB.
+Keep one unpadded copy including the first 1,024 bytes, then append the
+IO, HPS and CORE sections in order. Offsets here refer to the raw 16 MiB
+readback, without bit reversal.
+
+| Section | Flash offset | Bytes |
+|---|---:|---:|
+| CMF | 0 | 425,984 |
+| IO | 0x200000 | 413,696 |
+| HPS | 0x265000 | 155,648 |
+| CORE | 0x28b000 | 765,952 |
+
+The remaining bytes from 0x346000 are all FF. The resulting RBF is
+1,761,280 bytes, SHA-256
+`526462fb209c18ecc94e8fe12dbbbfed6e43b35be87bba1c6afc9641b8f7150a`.
+Quartus Pro 26.3 `quartus_pfg -i` identified device 4362c0dd, configuration
+order HPS_AFTER_INIT_DONE, SDM ownership of QSPI and HPS DAP disabled.
+
+In the isolated Quartus Simulator run `work/factory-test/work/boot-dual.PlgUOkkX`,
+Quartus accepted `factory.rbf` at device 2, sent SYNC and command 5,
+then used IR 208 and 002 with the same block prefix as HPS-first.
+The nine recorded payloads reconstructed the complete RBF byte for byte.
+The model supplied the chain change and successful reply. This verifies
+the host transfer only. No factory image was loaded on hardware.
+
+The current `boot` command restricts inputs to CMF, HPIO, HPS. FPGA-first
+support would need separate layout validation and completion criteria
+including INIT_DONE. The full design already contains its fabric, so a
+later SD boot script must avoid loading a second core. The factory
+image's DAP setting also matters for any subsequent Arm debug session.

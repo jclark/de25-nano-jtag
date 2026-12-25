@@ -34,11 +34,12 @@ int jtag_idle(struct jtag *j, unsigned clocks)
 
 int jtag_run(struct jtag *j)
 {
+    size_t count = j->count;
+    j->count = 0;
     TRY(mpsse_run(j->engine));
     /* Discard the TDO samples taken in Exit1 and Update. */
-    for (size_t i = 0; i < j->count; ++i)
+    for (size_t i = 0; i < count; ++i)
         *j->scans[i].word &= UINT64_MAX >> (64 - j->scans[i].width);
-    j->count = 0;
     return 0;
 }
 

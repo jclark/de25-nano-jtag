@@ -436,3 +436,37 @@ and SD boot to U-Boot. After `bootd`, Debian returned with no failed units,
 timing active, PTP at 400 MHz, unchanged boot file hashes and flash base
 0.3. No power cycle or flash write was needed. This demonstrates recovery
 from this restart stall while JTAG remained responsive.
+
+## Native driver replay
+
+The C implementation was exercised offline against the standalone USB
+recordings listed above. To reproduce on the development PC, run
+
+```sh
+make check
+python3 -m sim.replay_native /var/tmp/de25-nano-jtag v0.5.hps.rbf
+```
+
+The replay supplies the captured SYNC token through a test-only link
+wrapper and feeds the recorded bulk IN packets to the C FTDI layer,
+including the packet status bytes. The live binary gets a new token
+from the kernel. The comparisons below cover the concatenated bulk OUT
+stream and consume every recorded bulk IN packet.
+
+| Operation | Outgoing comparison | Incoming payload bytes |
+|---|---|---:|
+| Scan | 47 identical bytes | 20 |
+| Status | 13,413 identical JTAG clocks | 1,817 |
+| Boot at 1 MHz | 1,464,908 identical bytes | 15,839 |
+| Boot at 15 MHz | 1,477,456 identical bytes | 15,881 |
+
+The Python status path encodes the first eight instruction bits using
+MPSSE bit mode. The C encoder uses byte mode for complete bytes, as the
+Python boot path does. Decoding both status streams yielded identical
+TMS, TDI and sampled TDO values at every clock, including idle clocks.
+
+Both boot replays include the delay before the reply to command 5, the
+change in chain length and the offsets at which the SDM requested a
+partial retransmission. Replay tests the driver's response to those
+inputs. A live run is still needed to establish native USB timing and
+confirm an SPL start on the serial console.

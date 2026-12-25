@@ -123,15 +123,19 @@ int mpsse_bytes(struct mpsse *m, const uint8_t *tx, uint8_t *rx, size_t size)
 int mpsse_run(struct mpsse *m)
 {
     uint8_t rx[1024];
-    if (m->expected > sizeof(rx))
+    /* Consume the batch even on failure. Never replay a partially sent
+       command, and allow the caller to restore the clock on the way out. */
+    size_t used = m->used, expected = m->expected, count = m->count;
+    m->used = m->expected = m->count = 0;
+    if (expected > sizeof(rx))
         return fail("MPSSE reply buffer full");
-    if (m->expected)
-        m->tx[m->used++] = SEND_NOW;
-    TRY(ftdi_write(m->usb, m->tx, m->used));
-    TRY(ftdi_read(m->usb, rx, m->expected));
+    if (expected)
+        m->tx[used++] = SEND_NOW;
+    TRY(ftdi_write(m->usb, m->tx, used));
+    TRY(ftdi_read(m->usb, rx, expected));
 
     size_t pos = 0;
-    for (size_t i = 0; i < m->count; ++i) {
+    for (size_t i = 0; i < count; ++i) {
         unsigned width = m->reads[i].width;
         if (m->reads[i].bytes) {
             memcpy(m->reads[i].bytes, rx + pos, width / 8);
@@ -150,6 +154,5 @@ int mpsse_run(struct mpsse *m)
         else
             *m->reads[i].word |= value << offset;
     }
-    m->used = m->expected = m->count = 0;
     return 0;
 }

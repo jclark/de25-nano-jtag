@@ -13,6 +13,7 @@ USB_LIBS = $(shell pkg-config --libs libusb-1.0)
 endif
 
 CORE = $(addprefix $(BUILD)/,main.o ftdi.o mpsse.o jtag.o chain.o agilex.o hps_boot.o)
+OBJECTS = $(CORE) $(BUILD)/usb.o $(BUILD)/fake_usb.o
 PROGRAM = $(BUILD)/de25-nano-jtag
 OFFLINE = $(BUILD)/offline
 
@@ -23,10 +24,9 @@ $(PROGRAM): $(CORE) $(BUILD)/usb.o
 $(OFFLINE): $(CORE) $(BUILD)/fake_usb.o
 	$(CC) $(LDFLAGS) -Wl,--wrap=main,--wrap=getrandom -o $@ $^ $(LDLIBS)
 $(BUILD)/usb.o: CPPFLAGS += $(USB_CFLAGS)
-$(BUILD)/fake_usb.o: tests/fake_usb.c
 $(BUILD)/%.o: c/%.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
-$(BUILD)/fake_usb.o: | $(BUILD)
+$(BUILD)/fake_usb.o: tests/fake_usb.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
 $(BUILD):
 	mkdir -p $@
@@ -34,5 +34,5 @@ check: $(OFFLINE)
 	python3 -m unittest -v
 	DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest discover -s tests -v
 clean:
-	$(RM) $(BUILD)/*.o $(BUILD)/*.d $(PROGRAM) $(OFFLINE)
--include $(wildcard $(BUILD)/*.d)
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(PROGRAM) $(OFFLINE)
+-include $(OBJECTS:.o=.d)

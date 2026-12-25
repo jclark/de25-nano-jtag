@@ -145,6 +145,17 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(model.writes[-2], SLOW)
         self.assertEqual(model.cable.chip.offset, 4096)
 
+    def test_packet_failure_restores_clock(self):
+        class ShortRead(Model):
+            def packet(self):
+                packet = super().packet()
+                return packet[:1] if FAST in self.writes else packet
+
+        model = ShortRead(IMAGE)
+        self.invoke(model, 'boot', '--mhz', 15, self.file, error='invalid FTDI')
+        self.assertEqual(model.writes[-2], SLOW)
+        self.assertEqual(model.cable.chip.offset, 0)
+
     def test_wrong_offset_and_stalls(self):
         for value, error in [(0, 'stalled'), (4100, 'outside')]:
             model = Model(IMAGE)

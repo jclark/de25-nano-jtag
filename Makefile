@@ -1,0 +1,37 @@
+CC ?= cc
+CFLAGS ?= -O2 -g
+CPPFLAGS += -Ic -D_POSIX_C_SOURCE=200809L
+WARN = -std=c11 -Wall -Wextra -Wpedantic -Wformat=2 -Wstrict-prototypes
+BUILD ?= build
+# Allow a locally unpacked Debian development package on runtime-only systems.
+ifneq ($(wildcard work/libusb/usr/include/libusb-1.0/libusb.h),)
+USB_CFLAGS = -Iwork/libusb/usr/include/libusb-1.0
+USB_LIBS = -l:libusb-1.0.so.0
+else
+USB_CFLAGS = $(shell pkg-config --cflags libusb-1.0)
+USB_LIBS = $(shell pkg-config --libs libusb-1.0)
+endif
+
+CORE = $(addprefix $(BUILD)/,main.o ftdi.o mpsse.o jtag.o chain.o agilex.o hps_boot.o)
+PROGRAM = $(BUILD)/de25-nano-jtag
+OFFLINE = $(BUILD)/offline
+
+.PHONY: all check clean
+all: $(PROGRAM)
+$(PROGRAM): $(CORE) $(BUILD)/usb.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(USB_LIBS) $(LDLIBS)
+$(OFFLINE): $(CORE) $(BUILD)/fake_usb.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+$(BUILD)/usb.o: CPPFLAGS += $(USB_CFLAGS)
+$(BUILD)/fake_usb.o: tests/fake_usb.c
+$(BUILD)/%.o: c/%.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
+$(BUILD)/fake_usb.o: | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
+$(BUILD):
+	mkdir -p $@
+check: $(OFFLINE)
+	DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest -v
+clean:
+	$(RM) $(BUILD)/*.o $(BUILD)/*.d $(PROGRAM) $(OFFLINE)
+-include $(wildcard $(BUILD)/*.d)

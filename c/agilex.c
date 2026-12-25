@@ -169,7 +169,14 @@ int agilex_program(struct chain *c, const uint8_t *data, size_t size, bool extra
 int agilex_finish(struct chain *c, struct config_status *status)
 {
     TRY(config_status(c, status, true));
-    if (status->words[1])
-        return bad_reply("SDM not idle after transfer", status->words, COUNT(status->words));
+    /* Altera TF-A intel_mailbox_get_config_status(..., false, ...).
+       The SD-loaded fabric image comes later. Phase 1 can report CONFIG
+       with CONF_DONE high and INIT_DONE still low. */
+    const uint32_t state = status->words[1], pins = status->words[3], flags = status->words[4];
+    const uint32_t config = 0x10000000, nstatus = 1u << 31;
+    const uint32_t conf_done = 1u, seu_error = 1u << 3;
+    if ((state != 0 && state != config) || !(pins & nstatus) ||
+        !(flags & conf_done) || (flags & seu_error))
+        return bad_reply("incomplete or failed CONFIG_STATUS", status->words, COUNT(status->words));
     return 0;
 }

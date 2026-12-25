@@ -161,7 +161,10 @@ class Loader:
             size = max(4096, size//2) if busy or stalled else min(524288, size*2)
             offset = accepted
         status = self.command([0x200000004])
-        if len(status) != 7 or status[:2] != [0x6000, 0]:
+        # Phase 1 may still report CONFIG. Require nSTATUS and CONF_DONE
+        # with SEU_ERROR clear. INIT_DONE belongs to the later fabric load.
+        if (len(status) != 7 or status[0] != 0x6000 or status[1] not in (0, 0x10000000)
+                or not status[3] & (1 << 31) or not status[4] & 1 or status[4] & 8):
             raise ValueError('check CONFIG_STATUS: ' + ' '.join(f'{x:08X}' for x in status))
         return status
 

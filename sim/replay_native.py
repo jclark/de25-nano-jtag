@@ -1,4 +1,4 @@
-"""Compare native output with the four standalone captures in PROTOCOL.md."""
+"""Compare native output with the standalone captures in PROTOCOL.md."""
 import argparse
 from collections import deque
 from pathlib import Path
@@ -67,6 +67,7 @@ def main():
         ('20261225-190702-xijkv96f', 0x695418da, ['status']),
         ('20261225-192610-m_w2u4ic', 0x24bad8cc, ['boot', args.image]),
         ('20261225-194023-rt58uuw_', 0x8904eaa2, ['boot', '--mhz', 15, args.image]),
+        ('20261226-041018-_d3oa30q', 0x9f79ef12, ['boot', '--mhz', 15, args.image]),
     ]:
         verify(args.directory / name / 'usb.pcap', token, command)
 

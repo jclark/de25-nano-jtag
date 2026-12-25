@@ -139,6 +139,39 @@ class NativeTests(unittest.TestCase):
                 expected = b''.join(call.args[0] for call in write.call_args_list)
                 self.assertEqual(b''.join(native.writes), expected)
 
+    def test_phase_one_completion(self):
+        # First native load reached SPL with CONFIG still set and INIT_DONE clear.
+        def responding_model(state, pins, flags):
+            model = Model(IMAGE)
+            reply = model.cable.chip.response
+
+            def respond(words):
+                if len(words) == 7:
+                    words[1], words[3], words[4] = state, pins, flags
+                reply(words)
+
+            model.cable.chip.response = respond
+            return model
+
+        for state, pins, flags, ok in [
+            (0x10000000, 0xc0000089, 1, True),
+            (0, 0xc0000089, 0x11, True),
+            (0x10000000, 0xc0000089, 0, False),
+            (0, 0x40000089, 1, False),
+            (0, 0xc0000089, 9, False),
+            (0xf0000005, 0xc0000089, 1, False),
+        ]:
+            with self.subTest(state=state, pins=pins, flags=flags):
+                native = responding_model(state, pins, flags)
+                self.invoke(native, 'boot', self.file, error=None if ok else 'CONFIG_STATUS')
+                reference = responding_model(state, pins, flags)
+                with patch('hps_boot.time.sleep'):
+                    if ok:
+                        self.assertEqual(boot(reference.cable, IMAGE)[1], state)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'CONFIG_STATUS'):
+                            boot(reference.cable, IMAGE)
+
     def test_boot_diagnostics(self):
         model = Model(IMAGE)
         chip = model.cable.chip

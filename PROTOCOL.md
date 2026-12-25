@@ -1,6 +1,6 @@
 # DE25-Nano USB-Blaster III and Agilex 5 JTAG
 
-Working notes, 25 December 2026. Both Quartus and the standalone
+Working notes, 25–26 December 2026. Both Quartus and the standalone
 loader booted a temporary HPS image on the board without writing QSPI.
 See [HANDOFF.md](HANDOFF.md) for the boot sequence and prerequisites.
 
@@ -298,10 +298,20 @@ uses 120 seconds. C uses the greater of 120 seconds and three times
 the nominal image shift time. At 1 MHz the 16 MiB limit already
 requires 134.2 seconds before retransmissions.
 
-After the whole file is accepted, read CONFIG_STATUS. Require the seven
-words, successful header and IDLE state. Confirm SPL, DDR and the SD
-boot independently on the UART. The later SD boot script may consult
-QSPI even though this load leaves flash intact.
+After the whole file is accepted, read CONFIG_STATUS. Require seven
+words including header `0x6000`. For phase 1, apply the checks from
+[Altera TF-A](https://github.com/altera-fpga/arm-trusted-firmware/blob/09c4dc6628810d8570af69db43918d344f9e80e9/plat/altera/soc/common/drivers/mailbox/socfpga_mailbox_client.c#L228-L258)
+with `init_done` false. Indices here include the mailbox header.
+
+| Word | Required value |
+|---|---|
+| 1, state | IDLE (`0`) or CONFIG (`0x10000000`) |
+| 3, pins | nSTATUS (bit 31) set |
+| 4, functions | CONF_DONE (bit 0) set and SEU_ERROR (bit 3) clear |
+
+INIT_DONE (bit 1) can still be clear when SPL starts. Confirm SPL,
+DDR and the SD boot independently on the UART. The later SD boot
+script may consult QSPI even though this load leaves flash intact.
 
 ## Evidence
 
@@ -435,8 +445,8 @@ It does not establish the actual phase 1 status or an SPL start.
   and one trailing ARM bypass bit, or five leading zeros for FPGA alone.
   It requests the ID codes again after command 5. The initial IDCODE
   scan, exact pause lengths, command batching and final checks differ
-  from Quartus. The standalone code checks the seven status words for
-  a successful header and IDLE state. The purpose of IR 017 remains open.
+  from Quartus. The original code required IDLE. The
+  [phase 1 completion checks](#7-hps-boot) now also cover CONFIG. The purpose of IR 017 remains open.
 * Run `./de25-nano-jtag boot --simulate v0.5.hps.rbf` for the Python
   cable model, or `sim/isolated /sim/probe boot dual` to observe the
   actual Quartus programmer driving the Simulator cable. The latter
@@ -614,7 +624,7 @@ from this restart stall while JTAG remained responsive.
 ## Native driver replay
 
 The C implementation was exercised offline against the standalone USB
-recordings listed above. To reproduce on the development PC, run
+recordings in this document. To reproduce on the development PC, run
 
 ```sh
 make check
@@ -632,18 +642,18 @@ stream and consume every recorded bulk IN packet.
 | Scan | 47 identical bytes | 20 |
 | Status | 13,413 identical JTAG clocks | 1,817 |
 | Boot at 1 MHz | 1,464,908 identical bytes | 15,839 |
-| Boot at 15 MHz | 1,477,456 identical bytes | 15,881 |
+| Python boot at 15 MHz | 1,477,456 identical bytes | 15,881 |
+| C boot at 15 MHz | 1,479,511 identical bytes | 16,649 |
 
 The Python status path encodes the first eight instruction bits using
 MPSSE bit mode. The C encoder uses byte mode for complete bytes, as the
 Python boot path does. Decoding both status streams yielded identical
 TMS, TDI and sampled TDO values at every clock, including idle clocks.
 
-Both boot replays include the delay before the reply to command 5, the
+All three boot replays include the delay before the reply to command 5, the
 change in chain length and the offsets at which the SDM requested a
 partial retransmission. Replay tests the driver's response to those
-inputs. A live run is still needed to establish native USB timing and
-confirm an SPL start on the serial console.
+inputs. The UART recording below establishes that SPL started.
 
 ## Native driver on hardware
 
@@ -672,3 +682,35 @@ The recorder captured 9,310 USB records, zero drops and zero channel A
 payload bytes. This repeats the earlier stall after a JTAG-started Linux
 session. Both stalls followed a Python load, one at 1 MHz and one at
 15 MHz. Neither observation identifies the failing reset stage.
+
+### Volatile C boot after the stalled restart, 26 December 2026
+
+After the clean shutdown recorded above, the UART remained silent
+and SSH timed out. The stopped system had already logged the shutdown
+of ssh.service before the last restart message. At 04:10 local time
+a single `build/de25-nano-jtag boot --mhz 15` invocation with v0.5.hps.rbf
+recovered the board. Recording `20261226-041018-_d3oa30q` has 3,680 USB
+records and zero kernel drops. Command 5 replied on poll 2,232. All
+18 blocks matched the file at their accepted offsets. They carried
+1,433,472 bytes including retransmissions, with a final accepted
+offset of 868,352. The first to last channel A bulk record spanned
+0.993218 seconds.
+
+The final CONFIG_STATUS reply was
+
+    00006000 10000000 001a0300 c0000089 00000001 00000000 0000000f
+
+The executable at `2ffbdad` reported a failure because it required
+IDLE. The UART recorded the June 2025 SPL, successful calibration
+and initialization of 1 GiB LPDDR4, successful FIT checks and full
+U-Boot from MMC1. This establishes a successful phase 1 boot with
+state CONFIG and INIT_DONE clear. The updated C and Python checks
+use the same completion criteria. The C replay accepted this reply
+with exactly the recorded outgoing bytes.
+
+The FAT listing at the prompt confirmed no pending flash request.
+After `bootd`, the UART showed a 1 Gbps link and the Debian 13 login
+prompt. SSH confirmed a new Linux boot ID, zero failed units, timing
+core 0.14, PTP at 400 MHz and flash base 0.3. The SHA-256 hashes of
+fpga.rbf, u-boot.itb and boot.scr were unchanged. The session needed
+no power cycle or flash write.

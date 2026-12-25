@@ -1,0 +1,166 @@
+"""Run the C CLI with the pipe transport. No USB device or saved image needed."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from sim.native import Model, run
+from test_boot import IMAGE
+
+DISABLE = bytes.fromhex('80 6a 9b')
+SLOW = bytes.fromhex('86 1d 00')
+FAST = bytes.fromhex('86 01 00')
+STATUS = 'CONFIG_STATUS 00006000 00000000 001A0300 C0000089 00000003 00000000 0000000F'
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.file = Path(self.folder.name) / 'layout.hps.rbf'
+        self.file.write_bytes(IMAGE)
+
+    def invoke(self, model, *args, error=None):
+        result = run(model, *args)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(model.cable.pending)
+            self.assertFalse(result.stderr)
+        self.assertTrue(model.opened and model.closed)
+        self.assertEqual(model.controls, [(0, 0, 1), (0, 2, 1), (0, 1, 1),
+                                          (9, 2, 1), (11, 0, 1), (11, 512, 1)])
+        self.assertEqual(model.writes[-1], DISABLE)
+        return result.stdout
+
+    def test_scan(self):
+        for mode in ['single', 'dual']:
+            model = Model(mode=mode)
+            out = self.invoke(model, 'scan')
+            self.assertIn('4362C0DD', out)
+            self.assertEqual('4BA06477' in out, mode == 'dual')
+            self.assertEqual(model.writes[2], bytes.fromhex(
+                '6b05bf 6b058b 390f00 ffc0ec0f ffffffff ffffffff ffffffff 4b05bf 4b0000 87'))
+
+    def test_bad_marker_and_short_packet(self):
+        for short in [True, False]:
+            class Broken(Model):
+                def packet(self):
+                    p = super().packet()
+                    if len(p) == 20:
+                        return b'X' if short else p[:-1] + b'X'
+                    return p
+            self.invoke(Broken(), 'scan', error='invalid FTDI' if short else 'marker')
+
+    def test_split_packets_and_pending_sync(self):
+        model = Model()
+        model.packet_size = 13
+        model.status_only = True
+        model.cable.chip.response([0xf0001000, 0xabcdef01])
+        self.assertIn(STATUS, self.invoke(model, 'status'))
+        # Discovery, 32 drain scans, two commands and two batches of polls.
+        self.assertEqual(len(model.writes), 9)
+
+    def test_unexpected_pending_data(self):
+        model = Model()
+        model.cable.chip.response([123])
+        self.invoke(model, 'status', error='unexpected pending')
+        self.invoke(Model(mode='single'), 'status', error='ARM + FPGA')
+
+    def test_sync_and_poll_limit(self):
+        for error in ('echo mismatch', 'timeout'):
+            model = Model()
+            chip = model.cable.chip
+            reply = chip.response
+            if error == 'timeout':
+                chip.response = lambda words: None
+            else:
+                chip.response = lambda words: reply([words[0], words[1] ^ 1])
+            self.invoke(model, 'status', error=error)
+            self.assertFalse(chip.requested)
+
+    def test_image_and_cli_errors_before_usb(self):
+        for bad in (b'', bytes(len(IMAGE)), IMAGE[:-1], IMAGE + b'X',
+                    IMAGE[:4096] + IMAGE[8192:], IMAGE[:1024] + b'X' + IMAGE[1025:]):
+            self.file.write_bytes(bad)
+            model = Model()
+            self.assertEqual(run(model, 'boot', self.file).returncode, 1)
+            self.assertFalse(model.opened)
+        for args in [('status', '--mhz', 15), ('boot', '--mhz', 2, self.file),
+                     ('boot', '--simulate', self.file), ('boot',), ('unknown',)]:
+            model = Model()
+            self.assertEqual(run(model, *args).returncode, 2)
+            self.assertFalse(model.opened)
+
+    def test_programming(self):
+        for mode in ['single', 'static', 'dual', 'short', 'busy', 'once']:
+            with self.subTest(mode=mode):
+                log = []
+                model = Model(IMAGE, mode, lambda *a: log.append(a))
+                out = self.invoke(model, 'boot', '--mhz', 15, self.file)
+                self.assertIn(STATUS, out)
+                self.assertEqual(model.cable.chip.offset, len(IMAGE))
+                self.assertEqual(model.cable.chip.arm, mode == 'static')
+                self.assertEqual(model.writes[-2], SLOW)
+                fast = model.writes.index(FAST)
+                self.assertEqual(model.writes[fast-1], model.writes[2])
+                blocks = [entry[1:3] for entry in log if entry[0] == 'program']
+                if mode == 'short':
+                    self.assertEqual(blocks[2], (8192, 16384))
+                if mode == 'busy':
+                    self.assertTrue(all(n == 4096 for _, n in blocks))
+                self.assertLessEqual(max(map(len, model.writes)), 32768 + 6)
+
+    def test_late_configuration_reply(self):
+        log = []
+        model = Model(IMAGE, trace=lambda *a: log.append(a))
+        chip = model.cable.chip
+        reply = chip.response
+
+        def delay(words):
+            if chip.requested and words == [0]:
+                chip.queue.extend([0] * 2108 + [2])
+            reply(words)
+
+        chip.response = delay
+        self.invoke(model, 'boot', self.file)
+        self.assertNotIn(FAST, model.writes)
+        # Drain, SYNC, command 5 and final status each select RESPONSE once.
+        self.assertEqual(sum(row[0].startswith('IR ') and ' 202 ' in row[0]
+                             for row in log), 4)
+
+    def test_rejected_request(self):
+        model = Model(IMAGE)
+        chip = model.cable.chip
+        reply = chip.response
+        chip.response = lambda words: reply([1] if chip.requested else words)
+        self.invoke(model, 'boot', '--mhz', 15, self.file, error='rejected')
+        self.assertNotIn(FAST, model.writes)
+        self.assertEqual(chip.offset, 0)
+
+    def test_flow_error_restores_clock(self):
+        model = Model(IMAGE, 'error')
+        self.invoke(model, 'boot', '--mhz', 15, self.file, error='0x1002')
+        self.assertEqual(model.writes[-2], SLOW)
+        self.assertEqual(model.cable.chip.offset, 4096)
+
+    def test_wrong_offset_and_stalls(self):
+        for value, error in [(0, 'stalled'), (4100, 'outside')]:
+            model = Model(IMAGE)
+            chip = model.cable.chip
+            clock = chip.clock
+
+            def change_offset(tms, tdi):
+                updating = chip.ir == 2 and chip.state == "updateDR"
+                bit = clock(tms, tdi)
+                if updating:
+                    chip.offset = value
+                return bit
+
+            chip.clock = change_offset
+            self.invoke(model, 'boot', self.file, error=error)
+
+
+if __name__ == '__main__':
+    unittest.main()

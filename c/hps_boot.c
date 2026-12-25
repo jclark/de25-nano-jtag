@@ -20,8 +20,8 @@ static int check_layout(const struct image *image)
         if (hdr + 16 > image->size)
             return fail("short HPS RBF header at %#zx", hdr);
         const uint8_t *p = image->data + hdr;
-        uint32_t n = le32(p + 12);
-        if (le32(p) != 0x97566593 || memcmp(p + 8, names[i], 4) ||
+        uint32_t n = le32(p + 8);
+        if (le32(p) != 0x97566593 || memcmp(p + 12, names[i], 4) ||
             !n || n % 4096 || n > image->size - pos || (!i && n > 512 * 1024))
             return fail("invalid %.4s section at %#zx", names[i], hdr);
         pos += n;

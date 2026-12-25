@@ -21,7 +21,7 @@ all: $(PROGRAM)
 $(PROGRAM): $(CORE) $(BUILD)/usb.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(USB_LIBS) $(LDLIBS)
 $(OFFLINE): $(CORE) $(BUILD)/fake_usb.o
-	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(LDFLAGS) -Wl,--wrap=main,--wrap=getrandom -o $@ $^ $(LDLIBS)
 $(BUILD)/usb.o: CPPFLAGS += $(USB_CFLAGS)
 $(BUILD)/fake_usb.o: tests/fake_usb.c
 $(BUILD)/%.o: c/%.c | $(BUILD)
@@ -31,7 +31,8 @@ $(BUILD)/fake_usb.o: | $(BUILD)
 $(BUILD):
 	mkdir -p $@
 check: $(OFFLINE)
-	DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest -v
+	python3 -m unittest -v
+	DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest discover -s tests -v
 clean:
 	$(RM) $(BUILD)/*.o $(BUILD)/*.d $(PROGRAM) $(OFFLINE)
 -include $(wildcard $(BUILD)/*.d)

@@ -1,0 +1,307 @@
+# DE25-Nano USB-Blaster III and Agilex 5 JTAG
+
+Working notes, 25 December 2026. The immediate goal is to load a temporary
+HPS image without touching QSPI. We have observed chain discovery and a
+read of CONFIG_STATUS on a running board. We have also reproduced the boot transfer in simulation. Hardware boot verification remains open.
+
+## Evidence
+
+Quartus Pro 26.3 build 114 on Linux, one Terasic DE25-Nano, Debian running
+from SD. Each recording below is a directory under /var/tmp/de25-nano-jtag/
+on the development PC. The raw files are private. Each contains usb.pcap,
+board.txt, tcpdump.log and console.log. The serial console was quiet.
+
+| Recording | Operation | USB records | Result |
+|---|---|---:|---|
+| 20261225-185848-evw3x77d | Quartus jtagconfig -n | 2,018 | two devices |
+| 20261225-190126-9gxbnlo1 | standalone scan | 1,794 | same 18 reply bytes |
+| 20261225-190245-dfnypz8e | Quartus CONFIG_STATUS on device 2 | 2,766 | seven words, user mode |
+| 20261225-190612-4f0arv0f | standalone status, first attempt | 2,240 | stopped after submitting SYNC |
+| 20261225-190702-xijkv96f | standalone status, fresh SYNC | 1,910 | previous echo, new echo and all seven words |
+
+All captures passed the length checks with zero kernel drops.
+Run `python3 decode.py DIRECTORY` to check and decode one offline. Output
+shows the whole chain. "in" is TDI, "out" is TDO, with bit 0 shifted first.
+For long scans the display is limited to the first 64 bits. Idle counts
+are extra clocks spent in Run-Test/Idle before the scan.
+
+## From USB to clocks
+
+The 09fb:6026 bridge exposes the JTAG engine on interface 0, FTDI channel
+A. Bulk OUT is 02, IN is 81. The HPS serial console is interface 2 at
+115200 baud. The standalone scanner claims interface 0 only.
+
+Pair usbmon submissions and completions by URB ID. Use successful OUT
+submissions and IN completion data. Quartus opens and closes the cable
+several times. Seven early writes in the discovery trace completed with
+-108 (ESHUTDOWN), even though the submitted sizes were reported. Exclude
+these from a reconstruction. Remove two status bytes at the start of
+**every** 512-byte FTDI IN packet, including a final short packet. A
+two-byte packet carries no MPSSE data. Commands and replies can cross
+URB boundaries. In the status capture a single group of reads spans
+records 1945 and 1946, with 510 and 393 data bytes respectively.
+
+### Minimal setup that worked in the standalone scan
+
+1. Vendor requests, bmRequestType 40, wIndex 1. The pairs below are
+   (bRequest, wValue) in hex, in order. Reset the channel, purge TX/RX,
+   set latency to 2 ms, reset bit mode, select MPSSE.
+
+       (00,0000) (00,0002) (00,0001) (09,0002) (0b,0000) (0b,0200)
+
+2. Send `84 aa`. Require `fa aa` after the FTDI status bytes.
+3. Send `97 8a 8d 80 ba 5b 86 1d 00 85`. The GPIO pair ba/5b drives
+   ADBUS4 high. The clock divisor 29 gives 1 MHz. Quartus also uses
+   divisor 1 (15 MHz) during discovery. The lower speed sufficed.
+4. After the scan send `80 6a 9b`, the GPIO state observed at close.
+   This drives ADBUS4 low. The assignment of this pin to JTAG enable
+   agrees with the [board patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch).
+   We have not isolated the roles of all the other GPIO pins.
+
+## IDCODE read
+
+Quartus scan records 1406 and 1408. The first two MPSSE commands clock
+TMS with TDI high. Six ones reset the TAPs. Then 1,1,0,1,0,0 takes them
+to Shift-DR. Command 39 shifts 16 bytes, least significant bit first.
+The standalone scanner ends via Update-DR, TAP reset and idle. No
+instruction register write is needed to identify the devices.
+
+    OUT  6b 05 bf 6b 05 8b 39 0f 00 ff c0 ec 0f ff ff ff ff ff ff ff ff ff ff ff ff
+    IN   fc ff dd c0 62 43 77 64 a0 4b ff c0 ec 0f ff ff ff ff
+
+The first two IN bytes are TMS samples. The next eight give 4362c0dd
+(Agilex 5) then 4ba06477 (ARM CoreSight SOC-600), little endian.
+The input marker returns after 64 bits. Quartus numbers devices from
+TDI, so ARM is 1 and FPGA is 2. Test the marker as well as the IDs.
+If the ARM TAP disappears we expect the marker after 32 bits. This
+case has a synthetic test only. Recheck the chain after reconfiguration.
+
+## SDM mailbox on the two-device chain
+
+Quartus command `quartus_pgm -c 1 -m jtag --device=2 --status --status_type=CONFIG`.
+See [Altera's status command](https://docs.altera.com/r/docs/813773/25.3.1/device-configuration-user-guide-agilextm-5-fpgas-and-socs/understanding-configuration-status-using-quartus_pgm-command).
+USB records 1904 through 1946 contain the mailbox exchange.
+
+* IR shifts total 14 bits. Capture-IR returned 0401. Quartus shifts 3e01
+  to submit commands and 3e02 to read replies. Bits 13..10 put ARM in
+  BYPASS. The low ten bits select FPGA instruction 201 or 202.
+* Each observed DR shift totals **39 bits**. The useful 34 command bits
+  begin at TDI bit 4. The last bit is zero. This is consistent with four
+  padding bits before the FPGA word and one ARM bypass bit. The reply
+  begins at TDO bit 0. The trace establishes this alignment for this
+  chain, not a requirement to shift exactly four padding bits.
+* With IR 201, a zero scan carries no command. With IR 202, ignore
+  the payload unless TDO bit 0 is set. For a valid word bit 1
+  marks the final word and bits 33..2 contain the 32-bit value. For IR
+  201 the return data means something different. Mixing the two inserts
+  a spurious zero before the CONFIG_STATUS header.
+
+| Step | Observed transfer in hex | Interpretation |
+|---|---|---|
+| Drain | IR 202, 32 zero scans | all returned zero |
+| SYNC | IR 201, 1f0001001 then 261689db5 | first word and final argument, after removing padding |
+| Command register | IR 201 returns 2 then 0 | sampled after the two SYNC words |
+| Reply | IR 202, 3c0004001 then 185a276d7 | header f0001000 and echoed 61689db5 |
+| CONFIG_STATUS | IR 201, 200000004 | one final word, command 4 |
+| Command register | IR 201 returns 1 then 0 | sampled after the CONFIG_STATUS word |
+| Reply | IR 202, 43 empty scans then seven valid words | 128 polls total in this batch |
+
+Quartus puts seven extra idle clocks around groups of scans, with no
+extra idle clocks between adjacent reply polls. The trace does not
+establish a minimum. A timeout must bound polling. The observed 43 is
+a measurement, not a fixed offset. SYNC looks like client 15 with one
+argument.
+
+### The command register is not a reliable acceptance count
+
+Replaying the Quartus replies offline gave the same 302 IR and DR shifts,
+including idle clocks. The first standalone attempt at 1 MHz used a fresh
+SYNC argument. For the sequence zero, header, argument, zero, zero, the
+IR 201 returns were 0,0,1,0,0. Quartus at 15 MHz had seen 0,0,0,2,0.
+The first implementation stopped here because it expected a fixed 2.
+Clock speed and USB batching both differed. Neither is established as the
+cause. Check the echoed argument under IR 202 instead. A previous attempt
+can leave a reply buffered if the host stopped before reading it.
+
+The second standalone run proves that the first SYNC was accepted.
+The first two polls at the start of the second run returned 3c0004001
+and 36b8b758f. Shifting the latter right two gives dae2dd63, the
+previous run's argument. The pending reply survived closing and
+reopening the USB interface and resetting the TAP. Starting a fresh
+session must account for this. The new argument 695418da returned as
+1a550636b, confirming that the echo follows the argument.
+
+CONFIG_STATUS succeeded with **all zeros** from IR 201. On the standalone
+run the first IR 202 poll already held the status header. After the
+seven words, 121 polls read 00680c00. These have bit 0 clear even
+though the value is nonzero. Conversely, 00000001 is a valid zero
+payload. The reader tests bit 0 first, then bit 1 for end of message.
+The current bounds are 32 drain scans, then up to four batches of 128
+polls per reply. These are host choices. Neither trace hit the bounds.
+
+### Decoded CONFIG_STATUS
+
+The standalone result matches all seven values in the Quartus log.
+The final valid raw scan is 3f, i.e.
+the data word 0f with both low flags set.
+
+Offline verification used the captured SYNC arguments. The final code
+reproduced all 4,948 outgoing MPSSE bytes and consumed 1,817 incoming
+bytes after stripping FTDI status from the standalone recording. With
+the Quartus argument, the generated mailbox scans matched all 302 IR/DR
+shifts and their idle counts. The USB batching and per-clock MPSSE
+commands differ between the programs.
+
+| Word | Value | Quartus interpretation |
+|---|---|---|
+| 0 | 00006000 | OK, six following words |
+| 1 | 00000000 | IDLE |
+| 2 | 001a0300 | version |
+| 3 | c0000089 | AS_FAST_POR, nSTATUS and nCONFIG high, OSC_CLK_1 |
+| 4 | 00000003 | CONF_DONE and INIT_DONE high, SEU_ERROR clear |
+| 5 | 00000000 | error location |
+| 6 | 0000000f | error details, present even on this successful read |
+
+## Quartus simulation, separate from the board measurements
+
+Quartus Pro 26.3 includes a Simulator cable. The scripts in sim/ run
+the real programmer against a software TAP using private loopback, no
+USB nodes and a separate jtagd with hardware discovery disabled.
+The simulated cable protocol starts with RQ3. Replying 3 selects a
+working character-per-clock exchange. Characters 0 through 3 give
+`2*TMS + TDI`. The peer returns one ASCII TDO bit per clock. Space is
+a delimiter. `#` and `*` recirculate TDO to TDI, with `*` raising TMS.
+
+With a single modelled FPGA, Quartus identifies 4362c0dd. Its status
+query uses exactly 10 IR and 34 DR bits, with no leading padding.
+It sends the same SYNC and CONFIG_STATUS framing seen on hardware.
+This establishes what Quartus sends for this model. The peer supplies
+the seven status words from the real recording.
+
+### Simulated temporary boot, command phase
+
+With the v0.5 HPS RBF, Quartus selects IR 006 for IDCODE, reads IR
+017 twice with 32 DR clocks and sends 300000000 and 200000000 under
+201, preceded by a zero. The model ignores that pair. Quartus then
+does SYNC with a changing argument and submits 200000005. With no
+reply to command 5 Quartus reports that the device did not accept
+the configuration request. Supplying one final zero response word
+(raw 3) leads to a chain rescan and IR 208 with 37 DR clocks.
+
+### Flow control and image framing
+
+The initial IR 208 DR scan has **37 bits**, input 7. A modelled zero
+reply works. The first crude model used a one-bit bypass register by
+mistake, returning the input delayed by one clock. This set the error
+bit. The [openFPGALoader implementation](https://github.com/trabucayre/openFPGALoader/blob/6fa658bc3976357ec0602d74a9c22cab791223a6/src/altera.cpp#L1200-L1304)
+provided the starting hypothesis. Quartus behaviour below was measured
+by changing the simulator's replies.
+
+Quartus shifts IR 002, then DR with 64 prefix bits, the RBF data and
+one more bit. The prefix bytes in shift order are ff ff ff ff 00 2a 7e a1.
+Each byte shifts low bit first. In the first seven blocks the extra bit
+equals bit zero of the next RBF byte. It is zero on the final block.
+There are seven idle clocks after the IR update and after the DR update.
+Quartus then reads IR 208 with 37 DR clocks and input zero.
+
+| Start (bytes) | RBF bytes | Extra bit | Next offset supplied |
+|---:|---:|---:|---:|
+| 0 | 4096 | 1 | 4096 |
+| 4096 | 8192 | 1 | 12288 |
+| 12288 | 16384 | 1 | 28672 |
+| 28672 | 32768 | 0 | 61440 |
+| 61440 | 65536 | 1 | 126976 |
+| 126976 | 131072 | 1 | 258048 |
+| 258048 | 262144 | 0 | 520192 |
+| 520192 | 348160 | 0 | 868352 |
+
+Removing the prefix and extra bit and concatenating the eight scans
+recovers the complete v0.5 RBF. Its SHA-256 is
+bf3372d9311de9b14fdd7a7db73bcf38d9d3e96901a3070840ab1d0d10e835d7.
+The transfer crosses CMF, HPIO and HPS boundaries without special framing.
+
+* Short acceptance (short). After sending 8192 bytes at offset 4096,
+  the model reported 8192 instead of 12288. Quartus next sent 16384
+  bytes from 8192, including the unaccepted suffix. Thus the reply
+  gives an absolute byte position. Block growth continued.
+* Busy (busy). Setting bit 0 twice per block causes Quartus to poll
+  again with input 1, reselecting IR 208 each time. Blocks shrank from
+  4096 to 2048, 1024 and so on. Eventually a two-byte block made the
+  model's byte offset overlap bit 1, terminating the test. Use
+  word-aligned sizes and bound retries in a standalone implementation.
+* Error (error). Returning 1002 after the first 4096 bytes ended the
+  transfer with Quartus error 18951. Quartus read CONFIG_STATUS even
+  on this path. A successful status read alone cannot prove success.
+* Changing chain (dual). With the ARM port initially present and the
+  file targeted at @2, the simulated cable shifts 14 IR bits and **35**
+  mailbox bits (34 followed by ARM bypass). The real cable used 39,
+  so the padding differs between the two observed paths. Removing ARM when
+  the programmer reconnects after command 5 led it to retarget index 1
+  and transfer the entire image using the single FPGA framing above.
+
+After the last offset Quartus requests CONFIG_STATUS and reads IR 017
+again. The model supplies the status words recorded on a running board
+and zero under 017. Success here shows what the host accepts in simulation.
+It does not establish the actual phase 1 status or an SPL start.
+
+### Additional checks and implementation choices
+
+* With ARM present throughout (static), Quartus keeps device index 2.
+  The flow register gets 38 clocks, and each program block gets one
+  extra bypass clock. With busy asserted only for the first two polls
+  of the first block (once), Quartus sent 4096, 2048, 4096, 8192 bytes
+  and continued growing. Both cases completed in simulation.
+* The standalone Python loader uses 1 MHz, a 4096-byte minimum block
+  and a 524288-byte cap. It chunks long MPSSE writes at 32768 bytes
+  while keeping Shift-DR active. It uses 34 or 35 mailbox clocks for
+  boot and keeps the previously hardware-tested 39-clock status path.
+  It requests the ID codes again after command 5. The initial IDCODE
+  scan, exact pause lengths, command batching and final checks differ
+  from Quartus. The standalone code checks the seven status words for
+  a successful header and IDLE state. The phase 1 hardware result and
+  the purpose of IR 017 still need confirmation.
+* Run `./de25-nano-jtag boot --simulate v0.5.hps.rbf` for the Python
+  cable model, or `sim/isolated /sim/probe boot dual` to observe the
+  actual Quartus programmer driving the Simulator cable. The latter
+  saves each block in a private work/ subdirectory. Both paths share
+  the same model of SDM replies. Agreement on the outgoing image
+  establishes framing, not how long a hardware SDM will take to reply.
+* Final Quartus reruns for dual, single and static completed with the
+  full 868352-byte image. Quartus reported removal of the ARM device
+  in the dual run. The Python model also accepted the 843776-byte
+  rescue image. The offline decoder matched all eight blocks from the
+  Python MPSSE stream and rejected a corrupted first byte.
+
+### Recovery and remaining questions
+
+Terasic's DE25-Nano rev B user manual, sections 3.4 and 3.8.3, shows
+KEY3 for HPS cold reset and the FT4232H for USB-Blaster and UART.
+[Altera's configuration flow](https://docs.altera.com/r/docs/813773/26.3/device-configuration-user-guide-agilex-5-fpgas-and-socs/configuration-flow-diagram)
+describes reconfiguration by nCONFIG. The available board documentation
+does not establish a way to drive nCONFIG or interrupt the 5 V supply
+over this USB cable. Quartus --initcfg concerns configuration after
+programming a configuration device. It is not a demonstrated recovery
+command for a stalled HPS load.
+
+Record the real chain before and after command 5, including how long
+the transition takes. Compare the hardware flow replies and final
+CONFIG_STATUS with these assumptions. Capture SPL, DDR training and the
+SD-loaded U-Boot prompt. A board-side boot is the remaining proof.
+
+## Live Quartus HPS boot, 25 December 2026
+
+Capture under /var/tmp/de25-nano-jtag/20261225-192307-sxo95l7f,
+after a clean restart stopped at U-Boot (20261225-192231-hcwvcqy9).
+The initial chain was ARM then FPGA. Quartus targeted @2. Command 5
+returned a valid final zero on poll 770. It kept IR 0x3e02 selected
+across seven batches of 128 DR scans. The low 34 bits on polls 769
+and 770 were 2 and 3. Bit 1 alone is insufficient. The next IR was
+10 bits wide, consistent with ARM leaving during the handshake.
+The standalone loader now preserves the instruction between batches
+and bounds polling by elapsed time and number of scans.
+
+All 18 blocks matched v0.5.hps.rbf through 0xd4000. The last status
+was 00006000 00000000 001A0300 C0000089 00000001 00000000 0000000F.
+CONF_DONE was set and INIT_DONE clear. The Jun 27 2025 SPL ran, DDR
+calibration succeeded and U-Boot loaded from MMC1 to its prompt.
+The USB capture had 7674 records and zero drops.

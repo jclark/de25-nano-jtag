@@ -1,0 +1,36 @@
+#!/bin/bash
+set -eu
+test ! -e /dev/bus/usb
+test "$HOME" = /home/sim
+mode=${2:-single}
+case "$mode" in single|once|busy|short|dual|static|error) ;; *) exit 2 ;; esac
+dir=$(mktemp -d "/work/${1:-scan}-$mode.XXXXXXXX")
+echo "$dir"
+cd "$dir"
+python3 -u /sim/peer.py "$mode" > peer.log 2>&1 &
+peer=$!
+jtagd --user-start --foreground --no-config --no-auto-detect --debug > server.log 2>&1 &
+pid=$!
+trap 'kill "$peer" "$pid" 2>/dev/null || true; tail -6 peer.log' EXIT
+sleep .5
+timeout 5 jtagconfig --add Simulator 127.0.0.1:5010
+timeout 6 jtagconfig --enum > chain.log 2>&1
+cat chain.log
+grep -q '^1) Simulator ' chain.log && grep -q '4362C0DD' chain.log || exit 1
+index=1
+suffix=
+if grep -q 4BA06477 chain.log; then
+    index=2
+    suffix=@2
+fi
+case ${1:-scan} in
+    scan) exit 0 ;;
+    status) set -- --device="$index" --status --status_type=CONFIG ;;
+    boot) set -- -o "p;/image.hps.rbf$suffix" ;;
+    *) exit 2 ;;
+esac
+rc=0
+timeout 45 quartus_pgm -c 'Simulator [127.0.0.1:5010]' -m jtag "$@" > pgm.log 2>&1 || rc=$?
+sleep .2
+grep -E '^(Error|Warning|Info [(])' pgm.log | tail -12
+exit "$rc"

@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+for mode in "$@"; do
+    /sim/probe boot "$mode" || echo "exit code $?"
+done

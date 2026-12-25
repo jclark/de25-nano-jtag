@@ -1,15 +1,15 @@
 # DE25-Nano USB-Blaster III and Agilex 5 JTAG
 
-Working notes, 25 December 2026. The immediate goal is to load a temporary
-HPS image without touching QSPI. We have observed chain discovery and a
-read of CONFIG_STATUS on a running board. We have also reproduced the boot transfer in simulation. Hardware boot verification remains open.
+Working notes, 25 December 2026. Both Quartus and the standalone
+loader booted a temporary HPS image on the board without writing QSPI.
+See [HANDOFF.md](HANDOFF.md) for the boot sequence and prerequisites.
 
 ## Evidence
 
 Quartus Pro 26.3 build 114 on Linux, one Terasic DE25-Nano, Debian running
 from SD. Each recording below is a directory under /var/tmp/de25-nano-jtag/
 on the development PC. The raw files are private. Each contains usb.pcap,
-board.txt, tcpdump.log and console.log. The serial console was quiet.
+board.txt, tcpdump.log and console.log. The serial console was quiet during the scan and status reads.
 
 | Recording | Operation | USB records | Result |
 |---|---|---:|---|
@@ -18,6 +18,8 @@ board.txt, tcpdump.log and console.log. The serial console was quiet.
 | 20261225-190245-dfnypz8e | Quartus CONFIG_STATUS on device 2 | 2,766 | seven words, user mode |
 | 20261225-190612-4f0arv0f | standalone status, first attempt | 2,240 | stopped after submitting SYNC |
 | 20261225-190702-xijkv96f | standalone status, fresh SYNC | 1,910 | previous echo, new echo and all seven words |
+| 20261225-192307-sxo95l7f | Quartus HPS boot | 7,674 | 18 blocks, SPL and U-Boot |
+| 20261225-192610-m_w2u4ic | standalone HPS boot | 4,828 | 16 blocks, SPL, U-Boot and Debian |
 
 All captures passed the length checks with zero kernel drops.
 Run `python3 decode.py DIRECTORY` to check and decode one offline. Output
@@ -73,8 +75,8 @@ The first two IN bytes are TMS samples. The next eight give 4362c0dd
 (Agilex 5) then 4ba06477 (ARM CoreSight SOC-600), little endian.
 The input marker returns after 64 bits. Quartus numbers devices from
 TDI, so ARM is 1 and FPGA is 2. Test the marker as well as the IDs.
-If the ARM TAP disappears we expect the marker after 32 bits. This
-case has a synthetic test only. Recheck the chain after reconfiguration.
+After command 5 the standalone scan returned just 4362c0dd and the
+marker after 32 bits. Quartus saw ARM back after the transfer.
 
 ## SDM mailbox on the two-device chain
 
@@ -136,7 +138,7 @@ run the first IR 202 poll already held the status header. After the
 seven words, 121 polls read 00680c00. These have bit 0 clear even
 though the value is nonzero. Conversely, 00000001 is a valid zero
 payload. The reader tests bit 0 first, then bit 1 for end of message.
-The current bounds are 32 drain scans, then up to four batches of 128
+The standalone status command uses 32 drain scans, then up to four batches of 128
 polls per reply. These are host choices. Neither trace hit the bounds.
 
 ### Decoded CONFIG_STATUS
@@ -253,13 +255,13 @@ It does not establish the actual phase 1 status or an SPL start.
   and continued growing. Both cases completed in simulation.
 * The standalone Python loader uses 1 MHz, a 4096-byte minimum block
   and a 524288-byte cap. It chunks long MPSSE writes at 32768 bytes
-  while keeping Shift-DR active. It uses 34 or 35 mailbox clocks for
-  boot and keeps the previously hardware-tested 39-clock status path.
+  while keeping Shift-DR active. It uses 39 clocks per mailbox
+  scan on both chains. Pad the 34-bit TDI word with four leading zeros
+  and one trailing ARM bypass bit, or five leading zeros for FPGA alone.
   It requests the ID codes again after command 5. The initial IDCODE
   scan, exact pause lengths, command batching and final checks differ
   from Quartus. The standalone code checks the seven status words for
-  a successful header and IDLE state. The phase 1 hardware result and
-  the purpose of IR 017 still need confirmation.
+  a successful header and IDLE state. The purpose of IR 017 remains open.
 * Run `./de25-nano-jtag boot --simulate v0.5.hps.rbf` for the Python
   cable model, or `sim/isolated /sim/probe boot dual` to observe the
   actual Quartus programmer driving the Simulator cable. The latter
@@ -283,11 +285,6 @@ over this USB cable. Quartus --initcfg concerns configuration after
 programming a configuration device. It is not a demonstrated recovery
 command for a stalled HPS load.
 
-Record the real chain before and after command 5, including how long
-the transition takes. Compare the hardware flow replies and final
-CONFIG_STATUS with these assumptions. Capture SPL, DDR training and the
-SD-loaded U-Boot prompt. A board-side boot is the remaining proof.
-
 ## Live Quartus HPS boot, 25 December 2026
 
 Capture under /var/tmp/de25-nano-jtag/20261225-192307-sxo95l7f,
@@ -305,3 +302,64 @@ was 00006000 00000000 001A0300 C0000089 00000001 00000000 0000000F.
 CONF_DONE was set and INIT_DONE clear. The Jun 27 2025 SPL ran, DDR
 calibration succeeded and U-Boot loaded from MMC1 to its prompt.
 The USB capture had 7674 records and zero drops.
+
+
+## Live standalone HPS boot, 25 December 2026
+
+The standalone run began at the preceding U-Boot prompt. Files in
+`20261225-192610-m_w2u4ic` include loader.log, console.log and resume.log.
+The loader used libusb on channel A at 1 MHz. No Quartus process was
+needed to send the image. The recorder used the separate HPS UART.
+
+* The two IR 017 reads preceded the pair 300000000, 200000000 under
+  IR 201. The first IR 202 poll returned raw 3 for the pair. A fresh
+  SYNC succeeded. For command 5 the valid zero arrived on **poll 2110**,
+  following a zero on poll 2109. The loader allows 128 batches of 128
+  with a three-second deadline checked between batches. A fixed limit
+  of 512 would have failed on both real runs.
+* The ID marker delay fell from 64 to 32 bits. The first rescan follows
+  a 50 ms host pause. These observations bracket the change in the
+  chain. They do not identify the exact clock on which ARM left.
+* With just the FPGA, IR 208 selects flow control. Its 37-bit word is
+  shifted with two leading TDI zeros in a 39-clock transaction. Start
+  with 7, send 0 after each block, and poll with 1 while busy. For
+  example, after sending 262144 bytes at 0x3f000, the replies were
+  0x69041, 0x69041 and 0x69040. Resume at byte **0x69040** even though
+  the attempted block ended at 0x7f000. Other short accepts in this
+  run ended at 0x6a040, 0x6c040, 0xae040 and 0xb0040. Each came after
+  two busy replies. The offset is absolute and can fall inside a page.
+* IR 002 used 8N + 65 clocks in the standalone run. Quartus used
+  8N + 71, with six leading zero bits. Both worked. The standalone
+  write-only shifts avoided reading back the entire payload. Run
+  `python3 decode.py DIRECTORY --image v0.5.hps.rbf` to verify each
+  block against the source at its accepted offset. Both runs finished
+  at 0xd4000. The standalone run shifted 1,421,184 payload bytes with
+  retransmissions for an 868,352-byte image. The USB capture contained
+  11,487,384 JTAG clocks, equivalent to 11.487 s at 1 MHz. First to
+  last channel A bulk record took 11.615 s. The corresponding Quartus
+  bulk interval was 1.604 s.
+* The phase 1 status matched Quartus exactly. The Jun 27 SPL reported
+  a cold reset, 1024 MiB of LPDDR4, successful calibration and init,
+  then MMC1 and successful hashes for the boot configuration, BL31,
+  U-Boot and device tree. Both serial captures reached the prompt.
+  This is separate evidence from the SDM status.
+
+### Image layout and return to Debian
+
+| Section | Start in v0.5.hps.rbf | Bytes |
+|---|---:|---:|
+| CMF, configuration firmware | 0 | 434176 |
+| HPIO, HPS I/O configuration | 0x6a000 | 278528 |
+| HPS, includes U-Boot SPL | 0xae000 | 155648 |
+
+The HPS section size includes its container. The complete RBF is phase 1.
+In resume.log, `bootd` ran boot.scr from SD. It read the HPIO header from
+flash, matched 32 bytes, loaded the timing core and configured EMAC0 PTP.
+The script returns to U-Boot to continue scanning. Its stock message
+`SCRIPT FAILED: continuing...` is expected here, as documented in the
+sibling project's packages/boot/boot.cmd. U-Boot then found extlinux.conf
+on partition 2 and booted Debian. SSH confirmed systemd running, no
+failed units, the timing core active and flash base 0.3 still installed.
+There was no write-on-boot.rpd before or after the test. The temporary
+image and installed flash shared the same HPS I/O hash. A different
+image needs a separate compatibility check before allowing phase 2.

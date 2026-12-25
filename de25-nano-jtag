@@ -28,6 +28,8 @@ def main():
         description='Experimental volatile load. Stop Linux cleanly first. '
                     'A failed load may require physical recovery.')
     load.add_argument('image', type=Path, metavar='FILE.hps.rbf')
+    load.add_argument('--mhz', type=int, choices=(1, 15), default=1,
+                      help='JTAG transfer clock in MHz after discovery (default 1)')
     load.add_argument('--simulate', action='store_true',
                       help='use an in-memory model only, without USB access')
     args = parser.parse_args()
@@ -42,7 +44,7 @@ def main():
             from sim.cable import SimCable
             print('Simulation only. No hardware access.')
             cable = SimCable(image)
-            result = boot(cable, image)
+            result = boot(cable, image, mhz=args.mhz)
             if cable.chip.offset != len(image):
                 raise ValueError('simulation ended before all data arrived')
             print(f'Model accepted {len(image)} bytes. Status supplied by model.')
@@ -57,7 +59,7 @@ def main():
         elif args.command == 'status':
             show_status(status(cable))
         else:
-            show_status(boot(cable, image))
+            show_status(boot(cable, image, mhz=args.mhz))
             print('Image transferred. Verify SPL and DDR on the serial console.')
 
 

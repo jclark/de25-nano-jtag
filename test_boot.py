@@ -24,6 +24,25 @@ IMAGE = fixture()
 
 @patch('hps_boot.time.sleep')
 class BootTests(unittest.TestCase):
+    def test_transfer_clock(self, sleep):
+        with self.assertRaisesRegex(ValueError, 'clock'):
+            boot(None, IMAGE, mhz=2)
+        for mode in ('dual', 'error'):
+            with self.subTest(mode=mode):
+                cable = SimCable(IMAGE, mode)
+                with patch.object(cable, 'write', wraps=cable.write) as write:
+                    if mode == 'error':
+                        with self.assertRaisesRegex(ValueError, 'configuration error'):
+                            boot(cable, IMAGE, mhz=15)
+                    else:
+                        boot(cable, IMAGE, mhz=15)
+                from de25_jtag import QUERY, FINISH
+                writes = [call.args[0] for call in write.call_args_list]
+                fast = writes.index(b'\x86\x01\x00')
+                self.assertEqual(writes[:fast].count(QUERY + FINISH), 2)
+                self.assertEqual(writes[fast-1], QUERY + FINISH)
+                self.assertEqual(writes[-2:], [b'\x86\x1d\x00', b'\x80\x6a\x9b'])
+
     def test_decode_generated_mpsse(self, sleep):
         tx, rx = bytearray(), bytearray()
 

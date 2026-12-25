@@ -166,9 +166,19 @@ class Loader:
         return status
 
 
-def boot(cable, image):
+def boot(cable, image, *, mhz=1):
+    if mhz not in (1, 15):
+        raise ValueError('transfer clock must be 1 or 15 MHz')
     check_image(image)
     with connected(cable) as ids:
         loader = Loader(cable, ids)
         loader.request()
-        return loader.transfer(image)
+        # Keep discovery, command 5 and the chain rescan at 1 MHz.
+        if mhz == 1:
+            return loader.transfer(image)
+        # FTDI MPSSE TCK = 60 MHz / (2 * (divisor + 1)).
+        cable.write(b'\x86\x01\x00')
+        try:
+            return loader.transfer(image)
+        finally:
+            cable.write(b'\x86\x1d\x00')

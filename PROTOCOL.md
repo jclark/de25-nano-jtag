@@ -4,64 +4,120 @@ Working notes, 25 December 2026. Both Quartus and the standalone
 loader booted a temporary HPS image on the board without writing QSPI.
 See [HANDOFF.md](HANDOFF.md) for the boot sequence and prerequisites.
 
-## Evidence
+## Protocol stack
 
-Quartus Pro 26.3 build 114 on Linux, one Terasic DE25-Nano, Debian running
-from SD. Each recording below is a directory under /var/tmp/de25-nano-jtag/
-on the development PC. The raw files are private. Each contains usb.pcap,
-board.txt, tcpdump.log and console.log. The serial console was quiet during the scan and status reads.
+The host builds a sequence of operations from the top down. On a status
+read the SDM returns a message, the FPGA TAP shifts it out, the FT4232H
+samples the bits, and the USB endpoint returns packets to the host.
+Each layer below defines the units used by the next one. Hexadecimal
+values in packet and scan examples are in transmission order unless
+shown as integers.
 
-| Recording | Operation | USB records | Result |
-|---|---|---:|---|
-| 20261225-185848-evw3x77d | Quartus jtagconfig -n | 2,018 | two devices |
-| 20261225-190126-9gxbnlo1 | standalone scan | 1,794 | same 18 reply bytes |
-| 20261225-190245-dfnypz8e | Quartus CONFIG_STATUS on device 2 | 2,766 | seven words, user mode |
-| 20261225-190612-4f0arv0f | standalone status, first attempt | 2,240 | stopped after submitting SYNC |
-| 20261225-190702-xijkv96f | standalone status, fresh SYNC | 1,910 | previous echo, new echo and all seven words |
-| 20261225-192307-sxo95l7f | Quartus HPS boot | 7,674 | 18 blocks, SPL and U-Boot |
-| 20261225-192610-m_w2u4ic | standalone HPS boot | 4,828 | 16 blocks, SPL, U-Boot and Debian |
-| 20261225-194023-rt58uuw_ | standalone 15 MHz boot after stalled restart | 3,690 | 18 blocks, SPL, U-Boot and Debian |
+| Layer | Interface | Native implementation | Python reference |
+|---|---|---|---|
+| [1. USB](#1-usb-transport) | Control requests and bulk transfers | [usb.c](c/usb.c) | [Cable](de25_jtag.py) |
+| [2. FTDI](#2-ftdi-channel-a) | Channel setup and payload stream | [ftdi.c](c/ftdi.c) | `connected`, `packet_data` |
+| [3. MPSSE](#3-mpsse-command-stream) | Clock sequences and sampled bits | [mpsse.c](c/mpsse.c) | `connected`, [shift and sample](hps_boot.py) |
+| [4. JTAG](#4-jtag-scans) | Whole-chain IR and DR scans | [jtag.c](c/jtag.c) | `shift`, `instruction`, `data_scan` |
+| [5. Chain](#5-de25-nano-chain) | FPGA instructions and register values | [chain.c](c/chain.c) | `decode_ids`, `Loader.select`, `Loader.scans` |
+| [6. Agilex](#6-agilex-configuration) | SDM requests, flow control and program blocks | [agilex.c](c/agilex.c) | `query`, `Loader.command`, `flow`, `block` |
+| [7. HPS boot](#7-hps-boot) | Image validation, transfer and completion | [hps_boot.c](c/hps_boot.c) | `check_image`, `Loader.transfer`, `boot` |
 
-All captures passed the length checks with zero kernel drops.
-Run `python3 decode.py DIRECTORY` to check and decode one offline. Output
-shows the whole chain. "in" is TDI, "out" is TDO, with bit 0 shifted first.
-For long scans the display is limited to the first 64 bits. Idle counts
-are extra clocks spent in Run-Test/Idle before the scan.
+The reference describes the standalone driver. Observations from Quartus,
+the simulator and live runs are distinguished in the [experiment log](#evidence).
+Clock counts, polling limits and block sizes reproduce working host
+behaviour. They have not been established as hardware minima or maxima.
 
-## From USB to clocks
+## 1. USB transport
 
 The 09fb:6026 bridge exposes the JTAG engine on interface 0, FTDI channel
 A. Bulk OUT is 02, IN is 81. The HPS serial console is interface 2 at
 115200 baud. The standalone scanner claims interface 0 only.
 
-Pair usbmon submissions and completions by URB ID. Use successful OUT
-submissions and IN completion data. Quartus opens and closes the cable
-several times. Seven early writes in the discovery trace completed with
--108 (ESHUTDOWN), even though the submitted sizes were reported. Exclude
-these from a reconstruction. Remove two status bytes at the start of
-**every** 512-byte FTDI IN packet, including a final short packet. A
-two-byte packet carries no MPSSE data. Commands and replies can cross
-URB boundaries. In the status capture a single group of reads spans
-records 1945 and 1946, with 510 and 393 data bytes respectively.
+Match exactly one high-speed device by VID/PID and optional serial.
+Claim interface 0 without resetting the device or detaching any kernel
+driver. Send vendor control requests with bmRequestType 40 and wIndex
+1. A short bulk write fails the session. Repeating it could shift a
+prefix twice. The host sets a one-second write timeout and bounds each
+logical read at two seconds.
 
-### Minimal setup that worked in the standalone scan
+## 2. FTDI channel A
 
-1. Vendor requests, bmRequestType 40, wIndex 1. The pairs below are
-   (bRequest, wValue) in hex, in order. Reset the channel, purge TX/RX,
-   set latency to 2 ms, reset bit mode, select MPSSE.
+Every high-speed IN packet begins with two status bytes, even when
+there is no payload. Strip them from **each packet**, including short
+packets. Accumulate the remaining bytes until the expected response
+length is reached. MPSSE command boundaries need not coincide with USB
+transfers.
 
-       (00,0000) (00,0002) (00,0001) (09,0002) (0b,0000) (0b,0200)
+Send these six vendor requests in order. The pairs are
+`(bRequest, wValue)` in hex. They reset channel A, purge TX and RX,
+set latency to 2 ms, reset bit mode and select MPSSE.
 
-2. Send `84 aa`. Require `fa aa` after the FTDI status bytes.
-3. Send `97 8a 8d 80 ba 5b 86 1d 00 85`. The GPIO pair ba/5b drives
+    (00,0000) (00,0002) (00,0001) (09,0002) (0b,0000) (0b,0200)
+
+## 3. MPSSE command stream
+
+After enabling MPSSE, verify synchronization before enabling the JTAG
+mux. The setup and teardown bytes below follow the standalone capture.
+
+1. Send `84 aa`. Require `fa aa` after the FTDI status bytes.
+2. Send `97 8a 8d 80 ba 5b 86 1d 00 85`. The GPIO pair ba/5b drives
    ADBUS4 high. The clock divisor 29 gives 1 MHz. Quartus also uses
    divisor 1 (15 MHz) during discovery. The lower speed sufficed.
-4. After the scan send `80 6a 9b`, the GPIO state observed at close.
+3. After the scan send `80 6a 9b`, the GPIO state observed at close.
    This drives ADBUS4 low. The assignment of this pin to JTAG enable
    agrees with the [board patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch).
    We have not isolated the roles of all the other GPIO pins.
 
-## IDCODE read
+The engine samples on the rising edge and transmits least significant
+bit first. Byte commands carry a little-endian 16-bit count minus one,
+then that many data bytes. Bit commands carry a one-byte count minus
+one and one data byte. Partial replies are left aligned in a byte.
+
+| Write | Write and sample | Unit |
+|---|---|---|
+| `19` | `39` | Whole bytes on TDI |
+| `1b` | `3b` | Remaining bits on TDI |
+| `4b` | `6b` | TMS sequence in bits 0–6, constant TDI in bit 7 |
+
+`87` requests immediate delivery of buffered input. A batch of 128
+polls plus one instruction produces 771 payload bytes, which span at
+least two USB packets. Programming uses write-only shifts so the FTDI
+receive queue cannot fill with discarded samples.
+
+## 4. JTAG scans
+
+A scan exchanges a bit vector with a shift register. It starts by
+capturing the target value. Each shift clock accepts one input bit
+and returns one captured bit. Update-IR installs an instruction that
+selects the data register for subsequent DR scans. Update-DR commits
+the submitted data according to that instruction. The corresponding
+capture took place before the update, so a command reply requires a
+later scan.
+
+The table gives TMS in chronological order. Ordinary scans start and
+end in Run-Test/Idle.
+
+| Operation | TMS | Effect |
+|---|---|---|
+| Enter Shift-IR | `1100` | Select DR, select IR, capture IR, shift IR |
+| Enter Shift-DR | `100` | Select DR, capture DR, shift DR |
+| Shift all but the last bit | `0` per clock | Stay in the shift state |
+| Finish either scan | `110` | Shift the final bit into Exit1, update, return to idle |
+
+Of the three samples on exit, only the first belongs to the register.
+For a 39-bit scan the adapter receives four complete bytes, six bits
+in a partial byte and three samples on exit. The standalone driver
+inserts seven idle clocks after an instruction and after a scan group.
+It can queue an entire batch before requesting input.
+
+## 5. DE25-Nano chain
+
+Serial data goes from the adapter through the optional Arm TAP and
+then the FPGA TAP back to the adapter. Both TAPs follow the same TMS
+sequence. IDCODEs emerge in the reverse of this physical order.
+
+### IDCODE read
 
 Quartus scan records 1406 and 1408. The first two MPSSE commands clock
 TMS with TDI high. Six ones reset the TAPs. Then 1,1,0,1,0,0 takes them
@@ -79,7 +135,31 @@ TDI, so ARM is 1 and FPGA is 2. Test the marker as well as the IDs.
 After command 5 the standalone scan returned just 4362c0dd and the
 marker after 32 bits. Quartus saw ARM back after the transfer.
 
-## SDM mailbox on the two-device chain
+### Targeting the FPGA
+
+The FPGA IR is 10 bits. With Arm present, append four ones to the
+instruction to select Arm BYPASS. This gives 14 bits of IR storage and
+a captured IR of `0x401`. The FPGA alone returns `1`. BYPASS adds one
+bit of DR storage. For example, FPGA instruction `0x201` becomes
+`(0xf << 10) | 0x201 = 0x3e01`.
+
+For the standalone driver's short DR scans, let `a` be 1 when Arm is
+present and 0 otherwise. A register of width `w` uses 39 clocks. Shift
+in `value << (39 - w - a)` low bit first, then extract the low `w` bits
+of the result. This accounts for leading padding and the trailing Arm
+bypass bit. Long program scans use their own length.
+
+## 6. Agilex configuration
+
+| FPGA IR | DR width | Purpose |
+|---|---|---|
+| `017` | 32 | Two reads before configuration, semantics unknown |
+| `201` | 34 | Send SDM mailbox words |
+| `202` | 34 | Poll for SDM replies |
+| `208` | 37 | Query configuration flow control |
+| `002` | Variable | Stream a program block |
+
+### SDM mailbox on the two-device chain
 
 Quartus command `quartus_pgm -c 1 -m jtag --device=2 --status --status_type=CONFIG`.
 See [Altera's status command](https://docs.altera.com/r/docs/813773/25.3.1/device-configuration-user-guide-agilextm-5-fpgas-and-socs/understanding-configuration-status-using-quartus_pgm-command).
@@ -164,6 +244,91 @@ commands differ between the programs.
 | 4 | 00000003 | CONF_DONE and INIT_DONE high, SEU_ERROR clear |
 | 5 | 00000000 | error location |
 | 6 | 0000000f | error details, present even on this successful read |
+
+### Requesting configuration
+
+Read IR `017` twice with zero DR inputs. Submit `300000000` and
+`200000000` under IR `201`, then drain 128 reply scans. The meaning of
+the initial pair is unresolved. Perform SYNC with a fresh token and
+require an exact echo. Send `200000005` and require a single final
+zero word. Keep IR `202` selected between batches because the Arm TAP
+can disappear before the reply. The boot path allows 128 batches of
+128 scans with a three-second deadline checked between batches.
+After acceptance wait 50 ms and repeat IDCODE discovery. Retry an
+unrecognized chain for up to three seconds before failing.
+
+### Flow and program registers
+
+Send 7 under IR `208` before the first block and 0 after each block.
+Bit 1 indicates failure. While bit 0 indicates busy, reselect the same
+instruction and send 1. Limit each query to 512 attempts and check a
+three-second deadline between attempts. When both flags are clear the
+result is the absolute byte offset accepted by the SDM.
+
+Select IR `002` and verify Capture-IR before sending the block. Shift
+`ff ff ff ff 00 2a 7e a1`, followed by the image bytes and bit 0 of
+the next byte (zero at end of image). Append an Arm bypass bit if
+needed. An N-byte block therefore occupies `8N + 65 + a` DR clocks.
+Remain in Shift-DR across the driver's 32 KiB USB chunks.
+
+## 7. HPS boot
+
+The standalone loader accepts a trusted HPS-first RBF of at most
+16 MiB. It expects CMF, HPIO and HPS sections in that order. The
+first header is at offset `0x400` within CMF, subsequent headers at
+the start of each section. The little-endian magic is `0x97566593`,
+the length is at +8 and the four-byte tag at +12. Lengths must be
+nonzero multiples of 4 KiB and exactly cover the file. CMF is at most
+512 KiB. Layout validation cannot establish image compatibility.
+
+Keep discovery, configuration request and rediscovery at 1 MHz. The
+transfer may switch to 15 MHz until the final status read. Require an
+initial offset of zero. Start with 4 KiB blocks and double on progress
+up to 512 KiB. Halve on busy or no progress, with a 4 KiB floor. Reject
+offsets outside the submitted interval. Resume at the exact accepted
+offset, retransmitting any unaccepted suffix. Stop after eight consecutive
+stalls or a 120-second transfer deadline checked between blocks.
+
+After the whole file is accepted, read CONFIG_STATUS. Require the seven
+words, successful header and IDLE state. Confirm SPL, DDR and the SD
+boot independently on the UART. The later SD boot script may consult
+QSPI even though this load leaves flash intact.
+
+## Evidence
+
+Quartus Pro 26.3 build 114 on Linux, one Terasic DE25-Nano, Debian running
+from SD. Each recording below is a directory under /var/tmp/de25-nano-jtag/
+on the development PC. The raw files are private. Each contains usb.pcap,
+board.txt, tcpdump.log and console.log. The serial console was quiet during the scan and status reads.
+
+| Recording | Operation | USB records | Result |
+|---|---|---:|---|
+| 20261225-185848-evw3x77d | Quartus jtagconfig -n | 2,018 | two devices |
+| 20261225-190126-9gxbnlo1 | standalone scan | 1,794 | same 18 reply bytes |
+| 20261225-190245-dfnypz8e | Quartus CONFIG_STATUS on device 2 | 2,766 | seven words, user mode |
+| 20261225-190612-4f0arv0f | standalone status, first attempt | 2,240 | stopped after submitting SYNC |
+| 20261225-190702-xijkv96f | standalone status, fresh SYNC | 1,910 | previous echo, new echo and all seven words |
+| 20261225-192307-sxo95l7f | Quartus HPS boot | 7,674 | 18 blocks, SPL and U-Boot |
+| 20261225-192610-m_w2u4ic | standalone HPS boot | 4,828 | 16 blocks, SPL, U-Boot and Debian |
+| 20261225-194023-rt58uuw_ | standalone 15 MHz boot after stalled restart | 3,690 | 18 blocks, SPL, U-Boot and Debian |
+
+All captures passed the length checks with zero kernel drops.
+Run `python3 decode.py DIRECTORY` to check and decode one offline. Output
+shows the whole chain. "in" is TDI, "out" is TDO, with bit 0 shifted first.
+For long scans the display is limited to the first 64 bits. Idle counts
+are extra clocks spent in Run-Test/Idle before the scan.
+
+### Reading captures
+
+Pair usbmon submissions and completions by URB ID. Use successful OUT
+submissions and IN completion data. Quartus opens and closes the cable
+several times. Seven early writes in the discovery trace completed with
+-108 (ESHUTDOWN), even though the submitted sizes were reported. Exclude
+these from a reconstruction. Remove two status bytes at the start of
+**every** 512-byte FTDI IN packet, including a final short packet. A
+two-byte packet carries no MPSSE data. Commands and replies can cross
+URB boundaries. In the status capture a single group of reads spans
+records 1945 and 1946, with 510 and 393 data bytes respectively.
 
 ## Quartus simulation, separate from the board measurements
 

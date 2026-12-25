@@ -193,7 +193,7 @@ class NativeTests(unittest.TestCase):
         for path in (fifo, self.file):
             model = Model()
             result = run(model, 'boot', path)
-            self.assertIn('regular HPS RBF', result.stderr)
+            self.assertIn('regular image', result.stderr)
             self.assertFalse(model.opened)
 
     def test_rescan_retry(self):

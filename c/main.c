@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum command { SCAN, STATUS, BOOT };
+enum command { SCAN, STATUS, BOOT, INSPECT, EXTRACT };
 
 static volatile sig_atomic_t interrupted;
 
@@ -24,9 +24,13 @@ static void usage(FILE *out)
 {
     fputs("Usage: de25-nano-jtag scan   [--serial SERIAL]\n"
           "       de25-nano-jtag status [--serial SERIAL]\n"
-          "       de25-nano-jtag boot   [--serial SERIAL] [--mhz 1|15] FILE.hps.rbf\n"
+          "       de25-nano-jtag boot   [--serial SERIAL] [--mhz 1|15] INPUT\n"
+          "       de25-nano-jtag inspect INPUT\n"
+          "       de25-nano-jtag extract INPUT OUTPUT.rbf\n"
+          "INPUT is an HPS-first or FPGA-first RBF, RPD, raw flash dump or JIC.\n"
+          "Use - to read stdin. Inspect and extract are offline. Extract creates a new file.\n"
           "Boot interrupts the CPU. Stop Linux cleanly first. Physical recovery\n"
-          "may be required if the transfer fails. All commands use hardware.\n", out);
+          "may be required if the transfer fails. Boot never writes flash.\n", out);
 }
 
 static void show_status(const struct config_status *status)
@@ -102,6 +106,10 @@ int main(int argc, char **argv)
         command = STATUS;
     else if (!strcmp(argv[1], "boot"))
         command = BOOT;
+    else if (!strcmp(argv[1], "inspect"))
+        command = INSPECT;
+    else if (!strcmp(argv[1], "extract"))
+        command = EXTRACT;
     else if (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) {
         usage(stdout);
         return 0;
@@ -129,7 +137,9 @@ int main(int argc, char **argv)
             goto invalid;
         }
     }
-    if (argc - optind != (command == BOOT))
+    bool offline = command == INSPECT || command == EXTRACT;
+    int paths = command == EXTRACT ? 2 : command == INSPECT || command == BOOT ? 1 : 0;
+    if (argc - optind != paths || (offline && serial))
         goto invalid;
     /* Only set a flag in the handler. Unwind at a batch boundary, with
        the clock and mux cleanup still able to use USB. */
@@ -142,10 +152,20 @@ int main(int argc, char **argv)
     }
     struct image image = {0};
     int rc = 0;
-    if (command == BOOT)
-        rc = hps_read_image(&image, argv[optind]);
-    if (rc == 0 && !interrupted)
-        rc = execute(command, serial, &image, mhz);
+    if (paths) {
+        rc = image_read(&image, argv[optind]);
+        if (!rc) {
+            printf("%s, %s, %zu JTAG bytes\n", image.format,
+                   image.order == FPGA_FIRST ? "FPGA-first" : "HPS-first", image.size);
+            fflush(stdout);
+        }
+    }
+    if (rc == 0 && !interrupted) {
+        if (command == EXTRACT)
+            rc = image_write(&image, argv[optind + 1]);
+        else if (!offline)
+            rc = execute(command, serial, &image, mhz);
+    }
     free(image.data);
     return interrupted ? 128 + interrupted : rc < 0 ? 1 : 0;
 

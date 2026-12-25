@@ -12,7 +12,7 @@ USB_CFLAGS = $(shell pkg-config --cflags libusb-1.0)
 USB_LIBS = $(shell pkg-config --libs libusb-1.0)
 endif
 
-CORE = $(addprefix $(BUILD)/,main.o ftdi.o mpsse.o jtag.o chain.o agilex.o hps_boot.o)
+CORE = $(addprefix $(BUILD)/,main.o image.o ftdi.o mpsse.o jtag.o chain.o agilex.o hps_boot.o)
 OBJECTS = $(CORE) $(BUILD)/usb.o $(BUILD)/fake_usb.o
 PROGRAM = $(BUILD)/de25-nano-jtag
 OFFLINE = $(BUILD)/offline

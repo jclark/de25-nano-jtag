@@ -3,66 +3,7 @@
 #include "chain.h"
 #include "common.h"
 
-#include <fcntl.h>
-#include <unistd.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-
-enum { MIN_BLOCK = 4096, MAX_BLOCK = 512 * 1024, MAX_IMAGE = 16 * 1024 * 1024 };
-
-/* Validate the converter's HPS-first layout before opening the cable.
-   These checks cannot establish board compatibility or authenticity. */
-static int check_layout(const struct image *image)
-{
-    static const char names[][5] = {"CMF", "HPIO", "HPS"};
-    size_t pos = 0;
-    for (size_t i = 0; i < COUNT(names); ++i) {
-        size_t hdr = i ? pos : 0x400;
-        if (hdr + 16 > image->size)
-            return fail("short HPS RBF header at %#zx", hdr);
-        const uint8_t *p = image->data + hdr;
-        uint32_t n = le32(p + 8);
-        if (le32(p) != 0x97566593 || memcmp(p + 12, names[i], 4) ||
-            !n || n % 4096 || n > image->size - pos || (!i && n > 512 * 1024))
-            return fail("invalid %.4s section at %#zx", names[i], hdr);
-        pos += n;
-    }
-    if (pos != image->size)
-        return fail("trailing HPS RBF data");
-    return 0;
-}
-
-int hps_read_image(struct image *image, const char *path)
-{
-    struct stat st;
-    /* A nonblocking open also lets us reject a FIFO with no writer. */
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
-    if (fd < 0) {
-        perror(path);
-        return -1;
-    }
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) ||
-        st.st_size <= 0 || st.st_size > MAX_IMAGE) {
-        close(fd);
-        return fail("expected a regular HPS RBF of at most 16 MiB");
-    }
-    FILE *file = fdopen(fd, "rb");
-    if (!file) {
-        perror(path);
-        close(fd);
-        return -1;
-    }
-    image->size = (size_t)st.st_size;
-    image->data = malloc(image->size);
-    if (!image->data || fread(image->data, 1, image->size, file) != image->size ||
-        fgetc(file) != EOF || ferror(file)) {
-        fclose(file);
-        return fail("cannot read complete HPS RBF");
-    }
-    fclose(file);
-    return check_layout(image);
-}
+enum { MIN_BLOCK = 4096, MAX_BLOCK = 512 * 1024 };
 
 static int transfer(struct chain *c, const struct image *image, unsigned mhz,
                     struct config_status *status)
@@ -103,7 +44,7 @@ static int transfer(struct chain *c, const struct image *image, unsigned mhz,
         }
         offset = (size_t)accepted;
     }
-    return agilex_finish(c, status);
+    return agilex_finish(c, status, image->order == FPGA_FIRST);
 }
 
 int hps_boot(struct chain *c, const struct image *image, unsigned mhz,

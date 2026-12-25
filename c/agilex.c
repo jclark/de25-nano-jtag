@@ -166,17 +166,23 @@ int agilex_program(struct chain *c, const uint8_t *data, size_t size, bool extra
     return rc;
 }
 
-int agilex_finish(struct chain *c, struct config_status *status)
+int agilex_finish(struct chain *c, struct config_status *status, bool require_init)
 {
-    TRY(config_status(c, status, true));
-    /* Altera TF-A intel_mailbox_get_config_status(..., false, ...).
-       The SD-loaded fabric image comes later. Phase 1 can report CONFIG
-       with CONF_DONE high and INIT_DONE still low. */
-    const uint32_t state = status->words[1], pins = status->words[3], flags = status->words[4];
+    /* FPGA-first may still be initializing once the last byte has been
+       accepted. Only repeat the status query, never the image transfer. */
     const uint32_t config = 0x10000000, nstatus = 1u << 31;
-    const uint32_t conf_done = 1u, seu_error = 1u << 3;
-    if ((state != 0 && state != config) || !(pins & nstatus) ||
-        !(flags & conf_done) || (flags & seu_error))
-        return bad_reply("incomplete or failed CONFIG_STATUS", status->words, COUNT(status->words));
-    return 0;
+    const uint32_t conf_done = 1u, init_done = 2u, seu_error = 1u << 3;
+    int64_t deadline = now_ms() + 3000;
+    for (;;) {
+        TRY(config_status(c, status, true));
+        const uint32_t *w = status->words;
+        if ((w[1] && w[1] != config) || !(w[3] & nstatus) || (w[4] & seu_error))
+            return bad_reply("failed CONFIG_STATUS", w, COUNT(status->words));
+        if ((w[4] & conf_done) && (!require_init || (w[4] & init_done)))
+            return 0;
+        if (!require_init || now_ms() >= deadline)
+            return bad_reply("incomplete CONFIG_STATUS", w, COUNT(status->words));
+        struct timespec delay = {.tv_nsec = 10000000};
+        nanosleep(&delay, NULL);
+    }
 }

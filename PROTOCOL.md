@@ -21,7 +21,7 @@ shown as integers.
 | [4. JTAG](#4-jtag-scans) | Whole-chain IR and DR scans | [jtag.c](c/jtag.c) | `shift`, `instruction`, `data_scan` |
 | [5. Chain](#5-de25-nano-chain) | FPGA instructions and register values | [chain.c](c/chain.c) | `decode_ids`, `Loader.select`, `Loader.scans` |
 | [6. Agilex](#6-agilex-configuration) | SDM requests, flow control and program blocks | [agilex.c](c/agilex.c) | `query`, `Loader.command`, `flow`, `block` |
-| [7. HPS boot](#7-hps-boot) | Image validation, transfer and completion | [hps_boot.c](c/hps_boot.c) | `check_image`, `Loader.transfer`, `boot` |
+| [7. HPS boot](#7-hps-boot) | Image layout, transfer and completion for both boot orders | [image.c](c/image.c), [hps_boot.c](c/hps_boot.c) | HPS-first only, `check_image`, `Loader.transfer`, `boot` |
 
 The reference describes the standalone driver. Observations from Quartus,
 the simulator and live runs are distinguished in the [experiment log](#evidence).
@@ -279,13 +279,48 @@ Remain in Shift-DR across the driver's 32 KiB USB chunks.
 
 ## 7. HPS boot
 
-The standalone loader accepts a trusted HPS-first RBF of at most
-16 MiB. It expects CMF, HPIO and HPS sections in that order. The
+The native program converts the input into one contiguous RBF before
+opening USB. The boot order follows from the section sequence.
+
+| Order | RBF sections | Fabric configuration |
+|---|---|---|
+| HPS-first | CMF, HPIO, HPS | U-Boot supplies the matching core later on this SD card. |
+| FPGA-first | CMF, IO, HPS, CORE | The SDM configures the fabric before starting the HPS. |
+
+The Python reference takes an HPS-first RBF directly. Both programs
+limit the RBF to 16 MiB. A core-only file lacks the HPS section. The
 first header is at offset `0x400` within CMF, subsequent headers at
 the start of each section. The little-endian magic is `0x97566593`,
 the length is at +8 and the four-byte tag at +12. Lengths must be
 nonzero multiples of 4 KiB and exactly cover the file. CMF is at most
-512 KiB. Layout validation cannot establish image compatibility.
+512 KiB. Use trusted images. These checks establish the layout only.
+
+### From flash to a JTAG image
+
+For a raw dump or RPD, the first 2 MiB must contain four identical
+512 KiB CMF slots padded with FF. Section data resumes at `0x200000`.
+Reverse the bits in each byte if the header magic indicates the opposite
+bit order. Accept a file ending exactly at the last section or a complete
+16 MiB flash image with an erased FF tail. Keep one CMF up to its declared
+length and append the sections from `0x200000`. The RBF contains neither
+the redundant copies nor any flash padding.
+
+The supported JIC wrapper starts with `JIC\0`, a little-endian 32-bit
+version of zero and a 32-bit field count of eight. Each distinct field
+has a 16-bit tag and a 32-bit byte length followed by its value. The
+native reader accepts up to 4096 bytes of wrapper overhead.
+
+| Tag | Observed value required by the reader |
+|---|---|
+| 2 | NUL-terminated `A5EB013BB23BCS` (release), `A5EB013BB23B` (Terasic) or `A5EA013BB23B` (readback) |
+| 27 | NUL-terminated `MT25QU128` |
+| 28 | Little-endian values 0, 0, 134217728 and 1 of widths 16, 32, 32 and 16 bits, then 16 MiB of flash data |
+
+Reverse the bits in each payload byte before applying the raw dump
+rules. These constraints describe the files examined here. The reader
+does not authenticate them or validate container checksums.
+
+### Transfer and completion
 
 Keep discovery, configuration request and rediscovery at 1 MHz. The
 transfer may switch to 15 MHz until the final status read. Require an
@@ -309,9 +344,13 @@ with `init_done` false. Indices here include the mailbox header.
 | 3, pins | nSTATUS (bit 31) set |
 | 4, functions | CONF_DONE (bit 0) set and SEU_ERROR (bit 3) clear |
 
-INIT_DONE (bit 1) can still be clear when SPL starts. Confirm SPL,
-DDR and the SD boot independently on the UART. The later SD boot
-script may consult QSPI even though this load leaves flash intact.
+For HPS-first, INIT_DONE (bit 1 of word 4) can still be clear when SPL
+starts. For FPGA-first, C additionally requires INIT_DONE. While waiting
+for CONF_DONE or INIT_DONE it sleeps 10 ms between CONFIG_STATUS requests,
+checking a three-second deadline between calls. Invalid state, low
+nSTATUS or SEU_ERROR fails immediately. Polling never resends the image.
+Confirm SPL, DDR and the SD boot independently on the UART. The later SD
+boot script may consult QSPI even though this load leaves flash intact.
 
 ## Evidence
 
@@ -753,8 +792,14 @@ The nine recorded payloads reconstructed the complete RBF byte for byte.
 The model supplied the chain change and successful reply. This verifies
 the host transfer only. No factory image was loaded on hardware.
 
-The current `boot` command restricts inputs to CMF, HPIO, HPS. FPGA-first
-support would need separate layout validation and completion criteria
-including INIT_DONE. The full design already contains its fabric, so a
-later SD boot script must avoid loading a second core. The factory
-image's DAP setting also matters for any subsequent Arm debug session.
+Native `extract` reproduced the RBF above byte for byte from Terasic's
+JIC, the archived raw readback and the Quartus readback JIC. The latter
+two came from `xz -dc` over standard input. All three passed native
+boot simulation. For HPS-first, the release JIC matched the 868,352-byte
+v0.5 reference and the local RPD and JIC produced identical 843,776-byte
+images.
+
+For a live factory test, stop at U-Boot to avoid loading a second core.
+With the Arm debug port disabled, the FPGA may be the only visible TAP.
+Native `scan` and `boot` accept this chain. Standalone `status` still
+requires both TAPs.

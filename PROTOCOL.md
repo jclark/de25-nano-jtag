@@ -20,6 +20,7 @@ board.txt, tcpdump.log and console.log. The serial console was quiet during the 
 | 20261225-190702-xijkv96f | standalone status, fresh SYNC | 1,910 | previous echo, new echo and all seven words |
 | 20261225-192307-sxo95l7f | Quartus HPS boot | 7,674 | 18 blocks, SPL and U-Boot |
 | 20261225-192610-m_w2u4ic | standalone HPS boot | 4,828 | 16 blocks, SPL, U-Boot and Debian |
+| 20261225-194023-rt58uuw_ | standalone 15 MHz boot after stalled restart | 3,690 | 18 blocks, SPL, U-Boot and Debian |
 
 All captures passed the length checks with zero kernel drops.
 Run `python3 decode.py DIRECTORY` to check and decode one offline. Output
@@ -253,7 +254,7 @@ It does not establish the actual phase 1 status or an SPL start.
   extra bypass clock. With busy asserted only for the first two polls
   of the first block (once), Quartus sent 4096, 2048, 4096, 8192 bytes
   and continued growing. Both cases completed in simulation.
-* The standalone Python loader uses 1 MHz, a 4096-byte minimum block
+* The standalone Python loader defaults to 1 MHz, a 4096-byte minimum block
   and a 524288-byte cap. It chunks long MPSSE writes at 32768 bytes
   while keeping Shift-DR active. It uses 39 clocks per mailbox
   scan on both chains. Pad the 34-bit TDI word with four leading zeros
@@ -376,3 +377,42 @@ failed units, the timing core active and flash base 0.3 still installed.
 There was no write-on-boot.rpd before or after the test. The temporary
 image and installed flash shared the same HPS I/O hash. A different
 image needs a separate compatibility check before allowing phase 2.
+
+## 15 MHz transfer and recovery from a stalled restart
+
+The restart **before** the fast trial differed from the initial reboot
+from flash-started Debian. After the 1 MHz JTAG boot and normal operation
+of the timing core, Linux detached the filesystems, synced and printed
+`Restarting system` (20261225-193910-97sku96e/restart.log). No new SPL
+banner appeared during more than 40 seconds of monitoring. SSH timed out.
+A standalone scan still found 4ba06477 and 4362c0dd. The stall preceded
+the first change to 15 MHz. A single observation cannot identify its cause.
+
+In 20261225-194023-rt58uuw_, `boot --mhz 15` completed from that state.
+The reply to command 5 came on poll 2058. The loader completed the
+chain rescan at 1 MHz, sent `86 01 00` before the initial flow query and
+restored `86 1d 00` after CONFIG_STATUS. These are MPSSE clock divisors
+1 and 29. All 18 blocks matched the RBF, including the short acceptance
+at 0x2040 seen with Quartus. The final offset was 0xd4000. The loader
+sent 1,433,472 payload bytes, the same as Quartus.
+
+| Channel A bulk interval | Standalone 1 MHz | Standalone 15 MHz | Quartus |
+|---|---:|---:|---:|
+| First to last record | 11.615 s | 1.002 s | 1.604 s |
+| Continuous clock time | 11.487 s | 0.874 s | 0.782 s |
+| Remaining time | 0.128 s | 0.128 s | 0.822 s |
+
+The fast capture had 108,432 clocks at 1 MHz and 11,477,752 at 15 MHz.
+The divisor writes bracketed 0.829 s of the 1.001883 s bulk interval.
+The largest gap between bulk records was 50.571 ms, consistent with the
+deliberate 50 ms pause before rescanning. These intervals exclude Linux
+shutdown, serial boot and tool startup. One sample per configuration
+measures this board and host. The intervals do not isolate Python CPU cost.
+
+Status word 4 was 0x11, previously 0x01. The extra bit 4 is recorded
+without assigning a cause. CONF_DONE was set, INIT_DONE and SEU_ERROR
+clear. The serial log shows the Jun 27 SPL, successful DDR initialization
+and SD boot to U-Boot. After `bootd`, Debian returned with no failed units,
+timing active, PTP at 400 MHz, unchanged boot file hashes and flash base
+0.3. No power cycle or flash write was needed. This demonstrates recovery
+from this restart stall while JTAG remained responsive.

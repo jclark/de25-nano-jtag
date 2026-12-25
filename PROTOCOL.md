@@ -644,3 +644,31 @@ change in chain length and the offsets at which the SDM requested a
 partial retransmission. Replay tests the driver's response to those
 inputs. A live run is still needed to establish native USB timing and
 confirm an SPL start on the serial console.
+
+## Native driver on hardware
+
+### IDCODE and CONFIG_STATUS
+
+With the C driver at `2ffbdad`, recording `20261225-234244-h9ca8bdb`
+covers two invocations, an IDCODE scan and a status query. The chain
+was Arm `4ba06477`, FPGA `4362c0dd`. The seven returned words were
+`00006000 00000000 001a0300 c0000089 00000003 00000000 0000000f`,
+matching both the Python and Quartus readings in user mode. The
+recording contained 4,600 USB records with zero kernel drops, 5,000
+bytes out and 1,837 payload bytes in. The serial console stayed quiet
+and the Linux boot ID was unchanged.
+
+### A second warm restart after a JTAG boot
+
+The system was running from the earlier **Python** 15 MHz load.
+Before restart the 32-byte HPIO hash at HPIO + 0x348 in v0.5.hps.rbf
+equalled the hash at IO + 0x374 in the selected timing core. Firmware
+partition 1 held no pending write-on-boot request.
+
+Recording `20261225-234420-qgyljvln` shows Debian unmounting all
+filesystems, syncing and printing `reboot: Restarting system` at
+23:44:42 local time. The console stayed silent for more than 40 seconds.
+The recorder captured 9,310 USB records, zero drops and zero channel A
+payload bytes. This repeats the earlier stall after a JTAG-started Linux
+session. Both stalls followed a Python load, one at 1 MHz and one at
+15 MHz. Neither observation identifies the failing reset stage.

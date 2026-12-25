@@ -43,6 +43,10 @@ int chain_exchange(struct chain *c, int opcode, unsigned idle,
     if (opcode < KEEP_IR || opcode >= 1024 || !width || width > 64 ||
         clocks > 64 || clocks < width + c->arm)
         return fail("invalid FPGA scan");
+    uint64_t mask = UINT64_MAX >> (64 - width);
+    for (size_t i = 0; i < n; ++i)
+        if (scans[i].data & ~mask)
+            return fail("value exceeds FPGA register width");
     if (opcode != KEEP_IR) {
         unsigned instruction = (unsigned)opcode | (c->arm ? 0xf << 10 : 0);
         TRY(jtag_scan(c->tap, JTAG_IR, c->arm ? 14 : 10, instruction, &ir));
@@ -52,10 +56,7 @@ int chain_exchange(struct chain *c, int opcode, unsigned idle,
     /* Extra clocks precede the FPGA input and the bypass bit follows it.
        The FPGA is nearest TDO, so its output always starts at bit zero. */
     unsigned pad = clocks - width - c->arm;
-    uint64_t mask = UINT64_MAX >> (64 - width);
     for (size_t i = 0; i < n; ++i) {
-        if (scans[i].data & ~mask)
-            return fail("value exceeds FPGA register width");
         TRY(jtag_scan(c->tap, JTAG_DR, clocks, scans[i].data << pad, &scans[i].data));
         TRY(jtag_idle(c->tap, scans[i].pause));
     }

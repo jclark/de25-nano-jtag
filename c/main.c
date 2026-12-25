@@ -7,10 +7,18 @@
 #include "hps_boot.h"
 
 #include <getopt.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum command { SCAN, STATUS, BOOT };
+
+static volatile sig_atomic_t interrupted;
+
+static void stop(int signo)
+{
+    interrupted = signo;
+}
 
 static void usage(FILE *out)
 {
@@ -61,7 +69,7 @@ static int execute(enum command command, const char *serial, const struct image 
     struct usb *u = usb_open(0x09fb, 0x6026, serial, 0);
     if (!u)
         return -1;
-    struct mpsse engine;
+    struct mpsse engine = {.cancel = &interrupted};
     struct jtag j = {.engine = &engine};
     struct chain chain = {.tap = &j};
     int rc = mpsse_start(&engine, u);
@@ -123,14 +131,23 @@ int main(int argc, char **argv)
     }
     if (argc - optind != (command == BOOT))
         goto invalid;
+    /* Only set a flag in the handler. Unwind at a batch boundary, with
+       the clock and mux cleanup still able to use USB. */
+    struct sigaction action = {.sa_handler = stop, .sa_flags = SA_RESTART};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) ||
+        sigaction(SIGHUP, &action, NULL) || signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+        perror("signal setup");
+        return 1;
+    }
     struct image image = {0};
     int rc = 0;
     if (command == BOOT)
         rc = hps_read_image(&image, argv[optind]);
-    if (rc == 0)
+    if (rc == 0 && !interrupted)
         rc = execute(command, serial, &image, mhz);
     free(image.data);
-    return rc < 0 ? 1 : 0;
+    return interrupted ? 128 + interrupted : rc < 0 ? 1 : 0;
 
 invalid:
     usage(stderr);

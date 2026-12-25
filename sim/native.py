@@ -33,9 +33,11 @@ class Model:
         return b'\x32\x60' + data
 
 
-def run(model, *args, token=None):
+def run(model, *args, token=None, fault=None):
     binary = os.environ.get('DE25_OFFLINE', 'build/offline')
     env = os.environ.copy()
+    if fault:
+        env['DE25_WRITE_FAULT'] = fault
     if token is not None:
         env['DE25_REPLAY_SYNC'] = hex(token)
     # Production CLI rejects --offline. Only the test binary accepts the fd.
@@ -52,6 +54,8 @@ def run(model, *args, token=None):
                         model.opened = True
                     elif op == b'control':
                         model.controls.append(tuple(map(int, fields)))
+                    elif op == b'partial':
+                        model.partial = (len(model.writes), len(model.controls))
                     elif op == b'write':
                         model.write(requests.read(int(fields[0])))
                     elif op == b'read':

@@ -3,6 +3,7 @@
 #include "common.h"
 
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/random.h>
 
@@ -56,6 +57,15 @@ int usb_write(struct usb *u, uint8_t ep, const uint8_t *data, size_t size)
 {
     if (ep != 2)
         return fail("wrong USB output endpoint");
+    const char *fault = getenv("DE25_WRITE_FAULT");
+    if (size > 4096 && fault) {
+        if (!strcmp(fault, "short")) {
+            fputs("partial\n", u->requests);
+            return fail("simulated partial USB write");
+        }
+        if (!strcmp(fault, "interrupt"))
+            raise(SIGINT);
+    }
     fprintf(u->requests, "write %zu\n", size);
     if (fwrite(data, 1, size, u->requests) != size)
         return -1;

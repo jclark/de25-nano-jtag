@@ -145,6 +145,24 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(model.writes[-2], SLOW)
         self.assertEqual(model.cable.chip.offset, 4096)
 
+    def test_interrupted_batch(self):
+        model = Model(IMAGE)
+        result = run(model, 'boot', '--mhz', 15, self.file, fault='interrupt')
+        self.assertEqual(result.returncode, 130)
+        self.assertEqual(model.writes[-2:], [SLOW, DISABLE])
+        self.assertTrue(model.closed)
+
+    def test_partial_output_resyncs_before_cleanup(self):
+        model = Model(IMAGE)
+        result = run(model, 'boot', '--mhz', 15, self.file, fault='short')
+        self.assertIn('partial USB write', result.stderr)
+        self.assertEqual(result.returncode, 1)
+        writes, controls = model.partial
+        self.assertEqual(model.controls[controls:], model.controls[:controls])
+        self.assertEqual(model.writes[writes:], [bytes.fromhex('84 aa'),
+                                                 bytes.fromhex('8a 86 1d 00 85 80 6a 9b')])
+        self.assertTrue(model.closed)
+
     def test_packet_failure_restores_clock(self):
         class ShortRead(Model):
             def packet(self):

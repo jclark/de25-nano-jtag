@@ -2,6 +2,7 @@
 #define DE25_MPSSE_H
 
 #include <stdbool.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -11,6 +12,8 @@ struct usb;
    the supplied words, which must remain live until then. NULL is write-only. */
 struct mpsse {
     struct usb *usb;
+    const volatile sig_atomic_t *cancel;
+    bool desynced;
     uint8_t tx[32768 + 32];
     size_t used, expected, count;
     struct {

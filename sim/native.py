@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 from .cable import SimCable
 
@@ -33,21 +34,28 @@ class Model:
         return b'\x32\x60' + data
 
 
-def run(model, *args, token=None, fault=None):
+def run(model, *args, token=None, fault=None, input_data=None):
     binary = os.environ.get('DE25_OFFLINE', 'build/offline')
     env = os.environ.copy()
     if fault:
         env['DE25_USB_FAULT'] = fault
     if token is not None:
         env['DE25_REPLAY_SYNC'] = hex(token)
-    # Production CLI rejects --offline. Only the test binary accepts the fd.
+    # Keep both USB directions independent of the CLI's image input.
+    # The production CLI rejects --offline before opening USB.
     r, w = os.pipe()
-    cmd = [binary, '--offline', str(w), *map(str, args)]
-    with os.fdopen(r, 'rb') as requests, os.fdopen(w, 'wb') as writer:
+    rx, tx = os.pipe()
+    cmd = [binary, '--offline', str(w), str(rx), *map(str, args)]
+    with (os.fdopen(r, 'rb') as requests, os.fdopen(w, 'wb') as writer,
+          os.fdopen(rx, 'rb') as reader, os.fdopen(tx, 'wb') as replies):
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, pass_fds=(w,), env=env) as child:
+                              stderr=subprocess.PIPE, pass_fds=(w, rx), env=env) as child:
             writer.close()
+            reader.close()
             try:
+                with child.stdin:
+                    if input_data is not None:
+                        child.stdin.write(input_data)
                 for line in requests:
                     op, *fields = line.split()
                     if op == b'open':
@@ -60,8 +68,8 @@ def run(model, *args, token=None, fault=None):
                         model.write(requests.read(int(fields[0])))
                     elif op == b'read':
                         packet = model.packet()
-                        child.stdin.write(len(packet).to_bytes(2, 'little') + packet)
-                        child.stdin.flush()
+                        replies.write(len(packet).to_bytes(2, 'little') + packet)
+                        replies.flush()
                     elif op == b'close':
                         model.closed = True
                     else:
@@ -84,10 +92,23 @@ def main():
     args = parser.parse_intermixed_args()
     if (args.command == 'boot') != bool(args.image):
         parser.error('only boot takes an image')
-    image = args.image.read_bytes() if args.image else b''
+    data = None
+    image = b''
+    if args.image:
+        if str(args.image) == '-':
+            data = sys.stdin.buffer.read(16 * 1024 * 1024 + 4097)
+        # The simulated chip compares the payload against the compact RBF.
+        # Fixture tests also check conversion against independent known bytes.
+        Path('work').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='work') as folder:
+            rbf = Path(folder) / 'expected.rbf'
+            result = run(Model(), 'extract', args.image, rbf, input_data=data)
+            if result.returncode:
+                sys.exit(result.stderr.strip())
+            image = rbf.read_bytes()
     model = Model(image, args.mode)
     extra = ['--mhz', args.mhz, args.image] if args.image else []
-    result = run(model, args.command, *extra)
+    result = run(model, args.command, *extra, input_data=data)
     print(result.stdout, end='')
     print(result.stderr, end='', file=sys.stderr)
     if result.returncode:

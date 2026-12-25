@@ -7,7 +7,7 @@
 #include <string.h>
 #include <sys/random.h>
 
-static FILE *requests;
+static FILE *requests, *replies;
 static const char *scenario;
 static int handles;
 struct libusb_device { const char *name; };
@@ -19,15 +19,18 @@ int __real_main(int argc, char **argv);
 int __wrap_main(int argc, char **argv)
 {
     /* A production executable rejects this invocation before opening USB. */
-    if (argc < 4 || strcmp(argv[1], "--offline"))
+    if (argc < 5 || strcmp(argv[1], "--offline"))
         return 2;
     requests = fdopen(atoi(argv[2]), "wb");
-    if (!requests)
+    replies = fdopen(atoi(argv[3]), "rb");
+    if (!requests || !replies)
         return 2;
     scenario = getenv("DE25_USB_FAULT");
     if (!scenario)
         scenario = "";
-    int result = __real_main(argc - 2, argv + 2);
+    int result = __real_main(argc - 3, argv + 3);
+    fclose(requests);
+    fclose(replies);
     if (handles)
         abort();
     return result;
@@ -172,10 +175,10 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned cha
     fputs("read\n", requests);
     fflush(requests);
     uint8_t header[2];
-    if (fread(header, 1, 2, stdin) != 2)
+    if (fread(header, 1, 2, replies) != 2)
         abort();
     *actual = header[0] | header[1] << 8;
-    if (*actual > size || fread(data, 1, *actual, stdin) != (size_t)*actual)
+    if (*actual > size || fread(data, 1, *actual, replies) != (size_t)*actual)
         abort();
     return 0;
 }

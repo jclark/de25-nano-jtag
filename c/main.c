@@ -70,6 +70,15 @@ static int run(struct chain *c, enum command command, const struct image *image,
 static int execute(enum command command, const char *serial, const struct image *image,
                    unsigned mhz)
 {
+    /* Only set a flag in the handler. Unwind at a batch boundary, with
+       the clock and mux cleanup still able to use USB. */
+    struct sigaction action = {.sa_handler = stop, .sa_flags = SA_RESTART};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) ||
+        sigaction(SIGHUP, &action, NULL) || signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+        perror("signal setup");
+        return -1;
+    }
     struct usb *u = usb_open(0x09fb, 0x6026, serial, 0);
     if (!u)
         return -1;
@@ -141,15 +150,6 @@ int main(int argc, char **argv)
     int paths = command == EXTRACT ? 2 : command == INSPECT || command == BOOT ? 1 : 0;
     if (argc - optind != paths || (offline && serial))
         goto invalid;
-    /* Only set a flag in the handler. Unwind at a batch boundary, with
-       the clock and mux cleanup still able to use USB. */
-    struct sigaction action = {.sa_handler = stop, .sa_flags = SA_RESTART};
-    sigemptyset(&action.sa_mask);
-    if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) ||
-        sigaction(SIGHUP, &action, NULL) || signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
-        perror("signal setup");
-        return 1;
-    }
     struct image image = {0};
     int rc = 0;
     if (paths) {
@@ -160,7 +160,7 @@ int main(int argc, char **argv)
             fflush(stdout);
         }
     }
-    if (rc == 0 && !interrupted) {
+    if (rc == 0) {
         if (command == EXTRACT)
             rc = image_write(&image, argv[optind + 1]);
         else if (!offline)

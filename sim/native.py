@@ -37,7 +37,7 @@ def run(model, *args, token=None, fault=None):
     binary = os.environ.get('DE25_OFFLINE', 'build/offline')
     env = os.environ.copy()
     if fault:
-        env['DE25_WRITE_FAULT'] = fault
+        env['DE25_USB_FAULT'] = fault
     if token is not None:
         env['DE25_REPLAY_SYNC'] = hex(token)
     # Production CLI rejects --offline. Only the test binary accepts the fd.

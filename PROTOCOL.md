@@ -85,6 +85,12 @@ polls plus one instruction produces 771 payload bytes, which span at
 least two USB packets. Programming uses write-only shifts so the FTDI
 receive queue cannot fill with discarded samples.
 
+A partial OUT transfer may leave the adapter expecting more data.
+The native driver then resets and purges channel A, verifies MPSSE
+sync again, and only then sends the clock and mux cleanup commands.
+An interrupt takes effect between batches. These cleanup paths are
+tested by fault injection. They cannot undo a partially loaded image.
+
 ## 4. JTAG scans
 
 A scan exchanges a bit vector with a shift register. It starts by
@@ -228,7 +234,7 @@ The standalone result matches all seven values in the Quartus log.
 The final valid raw scan is 3f, i.e.
 the data word 0f with both low flags set.
 
-Offline verification used the captured SYNC arguments. The final code
+Offline verification used the captured SYNC arguments. The Python code
 reproduced all 4,948 outgoing MPSSE bytes and consumed 1,817 incoming
 bytes after stripping FTDI status from the standalone recording. With
 the Quartus argument, the generated mailbox scans matched all 302 IR/DR
@@ -287,7 +293,10 @@ initial offset of zero. Start with 4 KiB blocks and double on progress
 up to 512 KiB. Halve on busy or no progress, with a 4 KiB floor. Reject
 offsets outside the submitted interval. Resume at the exact accepted
 offset, retransmitting any unaccepted suffix. Stop after eight consecutive
-stalls or a 120-second transfer deadline checked between blocks.
+stalls or when the transfer deadline expires between blocks. Python
+uses 120 seconds. C uses the greater of 120 seconds and three times
+the nominal image shift time. At 1 MHz the 16 MiB limit already
+requires 134.2 seconds before retransmissions.
 
 After the whole file is accepted, read CONFIG_STATUS. Require the seven
 words, successful header and IDLE state. Confirm SPL, DDR and the SD

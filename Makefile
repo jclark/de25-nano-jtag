@@ -21,16 +21,16 @@ OFFLINE = $(BUILD)/offline
 all: $(PROGRAM)
 $(PROGRAM): $(CORE) $(BUILD)/usb.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(USB_LIBS) $(LDLIBS)
-$(OFFLINE): $(CORE) $(BUILD)/fake_usb.o
+$(OFFLINE): $(OBJECTS)
 	$(CC) $(LDFLAGS) -Wl,--wrap=main,--wrap=getrandom -o $@ $^ $(LDLIBS)
-$(BUILD)/usb.o: CPPFLAGS += $(USB_CFLAGS)
+$(BUILD)/usb.o $(BUILD)/fake_usb.o: CPPFLAGS += $(USB_CFLAGS)
 $(BUILD)/%.o: c/%.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
 $(BUILD)/fake_usb.o: tests/fake_usb.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
 $(BUILD):
 	mkdir -p $@
-check: $(OFFLINE)
+check: $(PROGRAM) $(OFFLINE)
 	python3 -m unittest -v
 	DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest discover -s tests -v
 clean:

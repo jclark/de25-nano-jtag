@@ -1,7 +1,11 @@
 """Run the C CLI with the pipe transport. No USB device or saved image needed."""
 from pathlib import Path
 import tempfile
+import os
 import unittest
+from unittest.mock import patch
+
+from hps_boot import boot
 
 from sim.native import Model, run
 from test_boot import IMAGE
@@ -33,6 +37,26 @@ class NativeTests(unittest.TestCase):
                                           (9, 2, 1), (11, 0, 1), (11, 512, 1)])
         self.assertEqual(model.writes[-1], DISABLE)
         return result.stdout
+
+    def test_usb_selection(self):
+        for fault, reason in [('none', 'no matching'), ('multiple', 'multiple'),
+                              ('slow', 'high-speed'), ('denied', 'access'),
+                              ('busy-cable', 'claiming')]:
+            model = Model()
+            result = run(model, 'scan', fault=fault)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(model.opened or result.stdout)
+        for fault in ('multiple', 'denied'):
+            model = Model()
+            result = run(model, 'scan', '--serial', 'second', fault=fault)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('DE25-Nano second', result.stdout)
+            self.assertTrue(model.closed)
+        model = Model()
+        result = run(model, 'scan', fault='timeout')
+        self.assertIn('USB read', result.stderr)
+        self.assertTrue(model.closed)
 
     def test_scan(self):
         for mode in ['single', 'dual']:
@@ -91,6 +115,98 @@ class NativeTests(unittest.TestCase):
                      ('boot', '--simulate', self.file), ('boot',), ('unknown',)]:
             model = Model()
             self.assertEqual(run(model, *args).returncode, 2)
+            self.assertFalse(model.opened)
+
+    def test_compare_boot_with_python(self):
+        for mode in ('single', 'static', 'dual', 'short', 'busy', 'once', 'error'):
+            with self.subTest(mode=mode):
+                token = 0xbadcafe1
+                reference = Model(IMAGE, mode)
+                cable = reference.cable
+                with patch('hps_boot.os.urandom', return_value=token.to_bytes(4, 'little')), \
+                     patch('hps_boot.time.sleep'), \
+                     patch.object(cable, 'write', wraps=cable.write) as write:
+                    if mode == 'error':
+                        with self.assertRaisesRegex(ValueError, 'configuration error'):
+                            boot(cable, IMAGE, mhz=15)
+                    else:
+                        boot(cable, IMAGE, mhz=15)
+                native = Model(IMAGE, mode)
+                result = run(native, 'boot', '--mhz', 15, self.file, token=token)
+                self.assertEqual(result.returncode, int(mode == 'error'), result.stderr)
+                # Python separates ARM's extra bit into its own USB write.
+                # Compare the MPSSE byte stream independently of USB boundaries.
+                expected = b''.join(call.args[0] for call in write.call_args_list)
+                self.assertEqual(b''.join(native.writes), expected)
+
+    def test_boot_diagnostics(self):
+        model = Model(IMAGE)
+        chip = model.cable.chip
+        reply = chip.response
+
+        def failed_status(words):
+            if len(words) == 7:
+                words[1], words[5], words[6] = 3, 0x1234, 0xc0de
+            reply(words)
+
+        chip.response = failed_status
+        self.invoke(model, 'boot', self.file, error='00001234 0000c0de')
+
+    def test_nonregular_and_oversized_images(self):
+        fifo = self.file.with_suffix('.fifo')
+        os.mkfifo(fifo)
+        with self.file.open('wb') as file:
+            file.truncate(16 * 1024 * 1024 + 1)
+        for path in (fifo, self.file):
+            model = Model()
+            result = run(model, 'boot', path)
+            self.assertIn('regular HPS RBF', result.stderr)
+            self.assertFalse(model.opened)
+
+    def test_rescan_retry(self):
+        class Unstable(Model):
+            attempts = 0
+
+            def packet(self):
+                p = super().packet()
+                if len(p) == 20 and self.cable.chip.requested:
+                    self.attempts += 1
+                    if self.attempts < 3:
+                        return p[:-1] + b'X'
+                return p
+
+        model = Unstable(IMAGE)
+        self.invoke(model, 'boot', self.file)
+        self.assertEqual(model.attempts, 3)
+
+    def test_non_page_aligned_resume(self):
+        model = Model(IMAGE)
+        chip = model.cable.chip
+        clock = chip.clock
+        offsets = []
+
+        def short_accept(tms, tdi):
+            updating = chip.ir == 2 and chip.state == 'updateDR'
+            if updating:
+                offsets.append(chip.offset)
+            bit = clock(tms, tdi)
+            if updating and len(offsets) == 1:
+                chip.offset = 0x840
+            return bit
+
+        chip.clock = short_accept
+        self.invoke(model, 'boot', self.file)
+        self.assertEqual(offsets[1], 0x840)
+
+    def test_invalid_rbf_fields(self):
+        for pos, value in [(0x408, 0), (0x408, 4097), (0x408, 0xfffff000),
+                           (0x40c, 0), (4096 + 12, 0), (8192 + 12, 0)]:
+            data = bytearray(IMAGE)
+            data[pos:pos + 4] = value.to_bytes(4, 'little')
+            self.file.write_bytes(data)
+            model = Model()
+            result = run(model, 'boot', self.file)
+            self.assertIn('section', result.stderr)
             self.assertFalse(model.opened)
 
     def test_programming(self):
@@ -155,7 +271,7 @@ class NativeTests(unittest.TestCase):
     def test_partial_output_resyncs_before_cleanup(self):
         model = Model(IMAGE)
         result = run(model, 'boot', '--mhz', 15, self.file, fault='short')
-        self.assertIn('partial USB write', result.stderr)
+        self.assertIn('short USB write', result.stderr)
         self.assertEqual(result.returncode, 1)
         writes, controls = model.partial
         self.assertEqual(model.controls[controls:], model.controls[:controls])

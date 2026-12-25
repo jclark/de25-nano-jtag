@@ -3,6 +3,8 @@
 #include "chain.h"
 #include "common.h"
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -34,15 +36,22 @@ static int check_layout(const struct image *image)
 int hps_read_image(struct image *image, const char *path)
 {
     struct stat st;
-    FILE *file = fopen(path, "rb");
-    if (!file) {
+    /* A nonblocking open also lets us reject a FIFO with no writer. */
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) {
         perror(path);
         return -1;
     }
-    if (fstat(fileno(file), &st) || !S_ISREG(st.st_mode) ||
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) ||
         st.st_size <= 0 || st.st_size > MAX_IMAGE) {
-        fclose(file);
+        close(fd);
         return fail("expected a regular HPS RBF of at most 16 MiB");
+    }
+    FILE *file = fdopen(fd, "rb");
+    if (!file) {
+        perror(path);
+        close(fd);
+        return -1;
     }
     image->size = (size_t)st.st_size;
     image->data = malloc(image->size);
@@ -55,7 +64,8 @@ int hps_read_image(struct image *image, const char *path)
     return check_layout(image);
 }
 
-static int transfer(struct chain *c, const struct image *image, struct config_status *status)
+static int transfer(struct chain *c, const struct image *image, unsigned mhz,
+                    struct config_status *status)
 {
     uint64_t accepted;
     bool busy;
@@ -65,7 +75,10 @@ static int transfer(struct chain *c, const struct image *image, struct config_st
 
     size_t offset = 0, block = MIN_BLOCK;
     unsigned stalls = 0;
-    int64_t deadline = now_ms() + 120000;
+    /* At 1 MHz even a single pass over 16 MiB takes 134 seconds. Allow
+       retransmissions while keeping the existing limit for small images. */
+    int64_t wire_ms = ((int64_t)image->size * 8 + mhz * 1000 - 1) / (mhz * 1000);
+    int64_t deadline = now_ms() + (wire_ms > 40000 ? 3 * wire_ms : 120000);
     while (offset < image->size) {
         size_t end = offset + block;
         if (end > image->size)
@@ -100,11 +113,11 @@ int hps_boot(struct chain *c, const struct image *image, unsigned mhz,
         return fail("unsupported transfer clock");
     TRY(agilex_request_config(c));
     if (mhz == 1)
-        return transfer(c, image, status);
+        return transfer(c, image, mhz, status);
 
     /* Keep discovery, command 5 and rediscovery at 1 MHz. */
     TRY(chain_clock(c, mhz));
-    int rc = transfer(c, image, status);
+    int rc = transfer(c, image, mhz, status);
     TRY(chain_clock(c, 1));
     return rc;
 }

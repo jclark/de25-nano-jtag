@@ -24,10 +24,20 @@ static int submit(struct chain *c, uint64_t first, uint64_t last)
     return chain_exchange(c, COMMAND, IDLE, 34, CLOCKS, scans, n + 2);
 }
 
+static int bad_reply(const char *reason, const uint32_t *words, size_t count)
+{
+    fprintf(stderr, "%s (%zu words)", reason, count);
+    for (size_t i = 0; i < count; ++i)
+        fprintf(stderr, " %08x", words[i]);
+    fputc('\n', stderr);
+    return -1;
+}
+
 static int receive(struct chain *c, uint32_t *words, size_t count, bool boot)
 {
     int64_t deadline = now_ms() + 3000;
     size_t used = 0;
+    uint64_t last = 0;
     for (unsigned batch = 0; batch < (boot ? 128u : 4u); ++batch) {
         /* Command 5 can remove ARM while polling. Do not load another
            instruction using a potentially obsolete chain length. */
@@ -36,21 +46,23 @@ static int receive(struct chain *c, uint32_t *words, size_t count, bool boot)
         TRY(chain_exchange(c, op, IDLE, 34, CLOCKS, polls, POLLS));
         for (size_t i = 0; i < POLLS; ++i) {
             uint64_t v = polls[i].data;
+            last = v;
             if (!(v & 1))
                 continue;
             if (used == count)
-                return fail("SDM reply exceeds %zu words", count);
+                return bad_reply("SDM reply too long", words, used);
             words[used++] = v >> 2;
             if (v & 2) {
                 if (used != count)
-                    return fail("short SDM reply (%zu of %zu words)", used, count);
+                    return bad_reply("short SDM reply", words, used);
                 return 0;
             }
         }
         if (now_ms() >= deadline)
             break;
     }
-    return fail("SDM timeout after %zu reply words", used);
+    return fail("SDM timeout after %zu reply words, last scan %#llx",
+                used, (unsigned long long)last);
 }
 
 static int sync_mailbox(struct chain *c, bool boot)
@@ -70,7 +82,7 @@ static int config_status(struct chain *c, struct config_status *status, bool boo
     TRY(submit(c, 0, 0x200000004));
     TRY(receive(c, status->words, COUNT(status->words), boot));
     if (status->words[0] != 0x6000)
-        return fail("CONFIG_STATUS header %#x", status->words[0]);
+        return bad_reply("invalid CONFIG_STATUS", status->words, COUNT(status->words));
     return 0;
 }
 
@@ -119,9 +131,11 @@ int agilex_request_config(struct chain *c)
 int agilex_flow(struct chain *c, bool first, uint64_t *offset, bool *busy)
 {
     int64_t deadline = now_ms() + 3000;
+    uint64_t last = 0;
     for (int i = 0; i < 512; ++i) {
         struct scan scan = {.data = i ? 1 : first ? 7 : 0};
         TRY(chain_exchange(c, FLOW, IDLE, 37, CLOCKS, &scan, 1));
+        last = scan.data;
         if (scan.data & 2)
             return fail("configuration flow error %#llx", (unsigned long long)scan.data);
         if (!(scan.data & 1)) {
@@ -132,7 +146,7 @@ int agilex_flow(struct chain *c, bool first, uint64_t *offset, bool *busy)
         if (now_ms() >= deadline)
             break;
     }
-    return fail("configuration busy timeout");
+    return fail("configuration busy timeout, last flow %#llx", (unsigned long long)last);
 }
 
 int agilex_program(struct chain *c, const uint8_t *data, size_t size, bool extra)
@@ -156,6 +170,6 @@ int agilex_finish(struct chain *c, struct config_status *status)
 {
     TRY(config_status(c, status, true));
     if (status->words[1])
-        return fail("SDM state after transfer %#x", status->words[1]);
+        return bad_reply("SDM not idle after transfer", status->words, COUNT(status->words));
     return 0;
 }

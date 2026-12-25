@@ -10,6 +10,8 @@ struct usb {
     libusb_context *ctx;
     libusb_device_handle *handle;
     unsigned interface;
+    char name[256];
+    int selection_error;
 };
 
 static int usb_error(const char *action, int rc)
@@ -31,13 +33,20 @@ static int match(struct usb *u, libusb_device *dev, uint16_t vid, uint16_t pid,
 
     libusb_device_handle *h;
     rc = libusb_open(dev, &h);
-    if (rc < 0)
-        return usb_error("opening USB cable", rc);
-    rc = libusb_get_string_descriptor_ascii(h, d.iSerialNumber,
-                                            name, sizeof(name));
-    if (rc < 0) {
-        libusb_close(h);
-        return usb_error("USB serial number", rc);
+    if (rc >= 0) {
+        rc = d.iSerialNumber
+            ? libusb_get_string_descriptor_ascii(h, d.iSerialNumber, name, sizeof(name))
+            : LIBUSB_ERROR_NOT_FOUND;
+        if (rc >= (int)sizeof(name))
+            rc = LIBUSB_ERROR_OVERFLOW;
+        if (rc <= 0)
+            libusb_close(h);
+    }
+    if (rc <= 0) {
+        /* An explicit serial can still match another accessible cable.
+           Without it, an unreadable candidate makes selection ambiguous. */
+        u->selection_error = rc ? rc : LIBUSB_ERROR_NOT_FOUND;
+        return serial ? 0 : usb_error("identifying USB cable", u->selection_error);
     }
     if (serial && strcmp((const char *)name, serial)) {
         libusb_close(h);
@@ -49,8 +58,8 @@ static int match(struct usb *u, libusb_device *dev, uint16_t vid, uint16_t pid,
                                    : "cable requires high-speed USB");
     }
     u->handle = h;
-    printf("DE25-Nano %s\n", name);
-    fflush(stdout);
+    memcpy(u->name, name, (size_t)rc);
+    u->name[rc] = 0;
     return 0;
 }
 
@@ -83,12 +92,18 @@ struct usb *usb_open(uint16_t vid, uint16_t pid, const char *serial, unsigned in
     if (rc < 0)
         goto error;
     if (!u->handle) {
-        fprintf(stderr, "no matching USB cable\n");
+        if (u->selection_error)
+            usb_error("no matching accessible USB cable", u->selection_error);
+        else
+            fprintf(stderr, "no matching USB cable\n");
         goto error;
     }
     rc = libusb_claim_interface(u->handle, interface);
-    if (rc == 0)
+    if (rc == 0) {
+        printf("DE25-Nano %s\n", u->name);
+        fflush(stdout);
         return u;
+    }
     usb_error("claiming USB interface", rc);
 error:
     if (u->handle)

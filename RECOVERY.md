@@ -2,7 +2,7 @@
 
 Resetting the board leaves the SD card's boot choices intact. Intervene
 one step before the part that failed. Arrange permission and serial
-capture before a live session. Follow the [board setup instructions](README.md#using-the-board)
+capture before a live session. Follow the [boot procedure](README.md#boot-procedure)
 to check image compatibility and pending flash updates. Both normal boot
 and `bootd` can run a pending flash update. Keep the serial console available.
 

@@ -1,9 +1,17 @@
-# Booting the Terasic DE25-Nano over JTAG
+# DE25-Nano JTAG boot
 
 This is an experimental program for booting a Terasic DE25-Nano over JTAG
 from a PC running Linux.
-It uses the USB-Blaster III built into the board.
+It uses the same USB cable as the serial console.
 You don't need Quartus.
+
+If the board hangs on reboot, you can often get it going again without cycling the power.
+This is particularly useful if you're working remotely.
+On three occasions when I tried to reboot Linux after booting over JTAG,
+the last thing I saw on the serial console was `Restarting system`.
+Twice I'd booted with the Python version of this program and
+[once with Quartus](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026).
+Each time I was able to boot the board again over JTAG.
 
 I've been using it with [de25-nano-debian](https://github.com/jclark/de25-nano-debian),
 which uses what Altera calls HPS-first boot.
@@ -16,7 +24,7 @@ Suppose you want to try a different version of the SPL.
 You can supply the HPS image from your PC without having to write the flash or change the SD card.
 When you power cycle the board it will boot from flash as usual.
 
-## Building
+## Building from source
 
 On Debian or Ubuntu you can build it with
 
@@ -31,7 +39,7 @@ which handles only HPS-first RBF files.
 
 The tests (`make check`) need `python3` and `python3-serial`, but don't need a board.
 
-## Which file to use
+## Boot images
 
 The examples use `de25-nano-hps-image-base_0.4.hps.jic` from
 [release v0.5 of de25-nano-debian](https://github.com/jclark/de25-nano-debian/releases/tag/v0.5).
@@ -67,9 +75,11 @@ I've also used this program to [boot the board over JTAG with Terasic's factory 
 This includes the FPGA core, so the FPGA is already configured when the SPL starts.
 Altera calls this FPGA-first boot.
 
-## Using the board
+## Boot procedure
 
-Connect the USB-Blaster III port on the board to your PC with a USB data cable.
+Plug a USB data cable from your PC into the USB Blaster III connector on the board.
+It's the USB-C connector next to the RJ45 Ethernet socket.
+
 You need read and write access to the USB device with vendor ID `09fb` and product ID `6026`.
 Make sure nothing else is using interface 0.
 
@@ -102,14 +112,16 @@ If you're using the de25-nano-debian SD card, there are two things to check firs
   Versions 0.3 and 0.4 of the HPS image have the same hash.
 
 Booting over JTAG stops the Arm processors.
-If the DE25-Nano is running Linux, first log in to it and do
+If the board has hung at `Restarting system`, go straight to the `boot` command below.
+If Linux is still running, first log in to the board and do
 
 ```
 sudo systemctl halt
 ```
 
 Wait for `System halted` on the serial console and leave the power on.
-Then on the PC do
+
+On the PC do
 
 ```
 build/de25-nano-jtag boot --mhz 15 de25-nano-hps-image-base_0.4.hps.jic
@@ -129,13 +141,7 @@ The second U-Boot banner was the same in both cases, since that copy of U-Boot c
 Check the serial console even if the program reports an error.
 The SPL may already be running.
 
-I've also found this useful when the board hangs on reboot.
-Three times after booting over JTAG, Linux got as far as `Restarting system` and stopped.
-Twice I'd booted with the Python version of this program and
-[once with Quartus](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026).
-Each time I was able to boot the board again over JTAG without cycling the power.
-
-## The JTAG protocol
+## Reverse engineering
 
 To work out the [protocol](PROTOCOL.md), I ran the Quartus programmer against
 a [simulated FPGA](EVIDENCE.md#quartus-simulation-separate-from-the-board-measurements)

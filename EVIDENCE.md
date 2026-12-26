@@ -9,7 +9,7 @@ serial captures stay on the development PC.
 * [Quartus boot](#live-quartus-hps-boot-25-december-2026) and [Python boot](#live-standalone-hps-boot-25-december-2026)
 * [C replay](#native-driver-replay) and [hardware results](#native-driver-on-hardware)
 * [Warm restart after Quartus](#warm-restart-after-a-quartus-jtag-boot-26-december-2026)
-* [Terasic factory image](#terasic-fpga-first-factory-image-offline-verification)
+* Terasic factory image [extraction](#terasic-fpga-first-factory-image-offline-verification) and [FPGA-first boot](#fpga-first-boot-over-jtag-26-december-2026)
 * [JAM investigation](#jam-investigation-26-december-2026)
 
 ## Evidence
@@ -444,8 +444,8 @@ Across the four original boots (Quartus, Python at both speeds and C),
 all 120 flow replies had bits 36..32 clear. All four initial requests
 returned ready at zero. All 46 busy replies came after a block and the
 next request was always 1. Replay after the flow changes reproduced
-the comparisons above. Initial busy and a nonzero high field have
-only been exercised in simulation.
+the comparisons above. The [two later boots](#fpga-first-boot-over-jtag-26-december-2026)
+exercised the nonzero high field. Initial busy remains a simulator case.
 
 These examples use the offline C binary built by `make check`.
 
@@ -613,7 +613,7 @@ Quartus accepted `factory.rbf` at device 2, sent SYNC and command 5,
 then used IR 208 and 002 with the same block prefix as HPS-first.
 The nine recorded payloads reconstructed the complete RBF byte for byte.
 The model supplied the chain change and successful reply. This verifies
-the host transfer only. No factory image was loaded on hardware.
+the host transfer only.
 
 Native `extract` reproduced the RBF above byte for byte from Terasic's
 JIC, the archived raw readback and the Quartus readback JIC. The latter
@@ -622,10 +622,49 @@ boot simulation. For HPS-first, the release JIC matched the 868,352-byte
 v0.5 reference and the local RPD and JIC produced identical 843,776-byte
 images.
 
-For a live factory test, stop at U-Boot to avoid loading a second core.
-With the Arm debug port disabled, the FPGA may be the only visible TAP.
-Native `scan` and `boot` accept this chain. Standalone `status` still
-requires both TAPs.
+## FPGA-first boot over JTAG, 26 December 2026
+
+After a clean Linux halt I used the C program at 15 MHz to boot the
+factory RBF above. Recording `20261226-111216-bbxwhxlq` starts with
+both TAPs. Command 5 replied on poll 2,376. Only the FPGA was visible
+on rediscovery. All 26 blocks matched the RBF through byte 1,761,280.
+The two CONFIG_STATUS replies show why the loader waits for INIT_DONE.
+
+```
+00006000 10000000 00190101 C0000089 00000001 00000000 0000000F
+00006000 00000000 00190101 C0000089 00000003 00000000 0000000F
+```
+
+The first reply had CONF_DONE set in CONFIG. The second had both
+CONF_DONE and INIT_DONE set in IDLE. The console showed Terasic's SPL
+(`Jun 27 2025 - 09:44:12 +0800`), 1 GiB LPDDR4, successful DDR
+initialization and all four FIT checks passing on the boot from MMC1.
+I stopped autoboot at the U-Boot prompt before the SD boot script ran.
+
+I then loaded `v0.5.hps.rbf` at 15 MHz (`20261226-111258-ayl7gr8z`).
+Only the FPGA was visible both before and after command 5, which replied
+on poll 2,220. All 22 blocks matched through byte 868,352. The first
+CONFIG_STATUS reply had CONF_DONE set and INIT_DONE clear in CONFIG.
+After checking the FAT directory for a pending flash write I ran `bootd`.
+Debian came up with the timing 0.14 core, PTP at 400 MHz and no failed
+units. Flash still held base 0.3. The hashes of fpga.rbf, boot.scr and
+u-boot.itb were unchanged. Neither load needed a retry or a power cycle.
+
+Both recordings exercised the two [JAM retry cases](#flow-and-program-loop).
+The initial flow query returned ready at offset zero. After a block,
+the next request depended on bits 36..32 of the busy reply.
+
+| Bits 36..32 | Next request | Factory | HPS-first |
+|---|---:|---:|---:|
+| 0x10 | 0 | 147 | 162 |
+| 0 | 1 | 18 | 16 |
+
+The first busy reply in both was `0x1000002041`. These runs show that
+the rule works on the board. They don't establish what bit 36 means.
+The captures had 5,622 and 4,242 USB records respectively, with zero
+kernel drops. Replaying the recorded replies with `sim.replay_native.verify`
+and SYNC tokens `0xaebc4ad8` and `0x61d501e7` reproduced all 2,478,141
+and 1,568,749 outgoing MPSSE bytes respectively.
 
 ## JAM investigation, 26 December 2026
 
@@ -933,7 +972,8 @@ predict OFL's elapsed time per poll.
 **SoC work.** Rediscover the chain after acceptance before issuing a
 new IR. Distinguish phase 1 from FPGA-first and phase 2 when interpreting
 completion. Retain the demonstrated CONFIG allowance for HPS-first.
-**Hardware follow-up.** Measure Arm removal timing, test FPGA-first
-through INIT_DONE and UART, and isolate the need for 017, the pair,
+**Hardware follow-up.** The [FPGA-first trial](#fpga-first-boot-over-jtag-26-december-2026)
+confirmed INIT_DONE and SPL output on the UART. Measure Arm removal
+timing and isolate the need for 017, the pair,
 the extra bit and specific delays before relaxing or imposing them.
 OFL shares code with Agilex 3. The evidence here covers Agilex 5 only.

@@ -1,126 +1,151 @@
-# JTAG boot on the Terasic DE25-Nano
+# Booting the Terasic DE25-Nano over JTAG
 
-We used AI extensively to investigate the protocol, write the code and
-tests, and prepare this documentation. See the [protocol reference](PROTOCOL.md)
-for the wire format and the [investigation log](EVIDENCE.md) for the
-hardware measurements, simulator results and their limitations.
+This is an experimental program for booting a Terasic DE25-Nano over JTAG
+from a PC running Linux.
+It uses the USB-Blaster III built into the board.
+You don't need Quartus.
 
-This experimental Linux program can boot the Arm processors on a
-DE25-Nano from an image supplied over the board's USB-Blaster III.
-It needs no Quartus installation to load an existing image. The C
-implementation uses libusb and leaves QSPI flash unchanged.
+I've been using it with [de25-nano-debian](https://github.com/jclark/de25-nano-debian),
+which uses what Altera calls HPS-first boot.
+Normally the board reads the image for the HPS (Hard Processor System) from QSPI flash.
+This image includes the first stage of U-Boot, called the SPL.
+The SPL initializes the DDR memory and loads the rest of U-Boot from the SD card.
+U-Boot then loads the FPGA core and boots Linux, both from the SD card.
 
-We got interested in this because a board that keeps booting the same
-broken software is hard to recover remotely. Warm restarts stalled before
-the first bootloader message after two Python JTAG boots and also
-[after a Quartus JTAG boot](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026).
-In all three cases the JTAG chain still responded and a temporary load
-brought Debian back without a power cycle. The cause remains open.
+Suppose you want to try a different version of the SPL.
+You can supply the HPS image from your PC without having to write the flash or change the SD card.
+When you power cycle the board it will boot from flash as usual.
 
-## What works
+## Building
 
-| Operation | Evidence |
-|---|---|
-| Scan for the Agilex 5 and optional Arm debug port | [Hardware](EVIDENCE.md#idcode-and-config_status). The Arm port can disappear during configuration. |
-| Read SDM configuration status | [Hardware](EVIDENCE.md#idcode-and-config_status). All seven words matched Quartus. Standalone `status` requires both devices. |
-| HPS-first boot | [Hardware](EVIDENCE.md#volatile-c-boot-after-the-stalled-restart-26-december-2026). SPL started, DDR initialized, U-Boot loaded from SD and Debian booted. |
-| FPGA-first boot with the complete Terasic factory design | [Simulation only](EVIDENCE.md#terasic-fpga-first-factory-image-offline-verification). We verified the image bytes and host transfer. A physical boot remains to be demonstrated. |
+On Debian or Ubuntu you can build it with
 
-The host sends a configuration image to the Agilex Secure Device Manager
-(SDM). In an HPS-first boot the image includes the I/O configuration
-for the hard processor system (HPS) and U-Boot SPL, the first code to
-run on the Arm boot core. On our system SPL loads full U-Boot from SD.
-U-Boot then loads the matching FPGA fabric image and Linux. With an
-FPGA-first image the SDM configures the fabric before releasing the HPS.
-
-## Build and test offline
-
-Build with a C11 compiler, GNU Make, pkg-config and the libusb-1.0
-development package. On Debian or Ubuntu the following also installs
-the Python dependencies for the offline tests.
-
-```sh
-sudo apt install build-essential pkg-config libusb-1.0-0-dev python3 python3-serial
+```
+sudo apt install build-essential pkg-config libusb-1.0-0-dev
 make
-make check
-python3 -m sim.native scan
-python3 -m sim.native status
 ```
 
-The tests use a software model and synthetic images. They need no
-board, Quartus or recorded USB traffic. The executable in `build/`
-is the C program. The top-level `./de25-nano-jtag` is the earlier
-Python implementation and supports HPS-first RBFs only.
+The executable is `build/de25-nano-jtag`.
+The file `de25-nano-jtag` in the top-level directory is an earlier Python version
+which handles only HPS-first RBF files.
 
-## Inspect an image
+The tests (`make check`) need `python3` and `python3-serial`, but don't need a board.
 
-Supply a trusted boot image for your board. This repository contains
-no bitstreams. The C program recognises bootable RBFs and the
-[DE25-Nano flash layouts](PROTOCOL.md#from-flash-to-a-jtag-image)
-we have seen in RPD, raw flash dumps and single-flash JIC files. It
-rejects SOF and fabric-only images. Layout checks cannot establish
-authenticity or compatibility with your hardware.
+## Which file to use
 
-These commands run offline. Substitute your own filenames.
+The examples use `de25-nano-hps-image-base_0.4.hps.jic` from
+[release v0.5 of de25-nano-debian](https://github.com/jclark/de25-nano-debian/releases/tag/v0.5).
 
-```sh
-build/de25-nano-jtag inspect boot.hps.rbf
-xz -dc factory-readback.bin.xz | build/de25-nano-jtag inspect -
-build/de25-nano-jtag extract image.jic extracted.rbf
-python3 -m sim.native boot --mhz 15 boot.hps.rbf
+```
+build/de25-nano-jtag inspect de25-nano-hps-image-base_0.4.hps.jic
 ```
 
-`extract` creates a new file containing the bytes that `boot` would
-transfer. All three C image commands accept `-` for standard input.
-The program reads to EOF before opening USB. Check compressed archives
-before a live load because the reader cannot see the decompressor's
-exit status.
+This should print
+
+```
+JIC, HPS-first, 868352 JTAG bytes
+```
+
+The JIC file is what you would give Quartus to program the flash.
+If you give it to `de25-nano-jtag boot`, it will extract the 868352 bytes needed to boot over JTAG
+and send them to the board without writing the flash.
+To get those same bytes in a file you can do
+
+```
+build/de25-nano-jtag extract de25-nano-hps-image-base_0.4.hps.jic boot.hps.rbf
+```
+
+Both `inspect` and `extract` work without a board connected.
+Use an image you trust. The program checks the file layout but can't tell whether the image will work on your board.
+
+You can also boot from an RBF file containing the SPL,
+an RPD file or a [dump of the flash](PROTOCOL.md#from-flash-to-a-jtag-image).
+You can't use a SOF file or the `fpga.rbf` file on the Debian SD card.
+The latter contains just the FPGA core, which U-Boot loads later.
+
+I've also used this program to [boot the board over JTAG with Terasic's factory image](EVIDENCE.md#fpga-first-boot-over-jtag-26-december-2026).
+This includes the FPGA core, so the FPGA is already configured when the SPL starts.
+Altera calls this FPGA-first boot.
 
 ## Using the board
 
-Connect the USB-Blaster III port with a data cable. The user running
-the program needs permission to claim interface 0 of USB device
-`09fb:6026`. Close any other program using that interface. Use
-`--serial SERIAL` to select a particular board.
+Connect the USB-Blaster III port on the board to your PC with a USB data cable.
+You need read and write access to the USB device with vendor ID `09fb` and product ID `6026`.
+Make sure nothing else is using interface 0.
 
-```sh
+```
 build/de25-nano-jtag scan
-build/de25-nano-jtag status
 ```
 
-**Boot interrupts the running CPU. A failed load or a later warm
-restart may require physical recovery.** Stop Linux cleanly first.
-We normally interrupt autoboot at the U-Boot prompt. Monitor the HPS
-serial console at 115200 baud on USB interface 2.
+On my board this prints the serial number followed by
 
-Check what the SD boot script will do. In our setup a pending
-`write-on-boot.rpd` can cause U-Boot to write flash. Our script also
-checks core compatibility against flash, which can differ from the
-temporary image. Verify the match independently for an HPS-first boot.
-For FPGA-first, avoid a second fabric load.
-
-With the board prepared, a live HPS-first load is
-
-```sh
-build/de25-nano-jtag boot --mhz 15 boot.hps.rbf
+```
+1  4BA06477  ARM CoreSight SOC-600
+2  4362C0DD  Agilex 5
 ```
 
-Discovery and the configuration request run at 1 MHz. The optional
-15 MHz setting applies to the transfer. Check the console for the SPL
-banner, DDR initialization and U-Boot. The program reports the SDM's
-configuration result and cannot tell whether Linux started.
+Depending on what's loaded into the FPGA, you may see only the Agilex 5.
+You can boot in either case.
+The `status` command, which reads the configuration status, needs both devices.
+If you have more than one board connected, use `--serial` followed by the serial number
+after `scan`, `status` or `boot`.
 
-## Implementation and evidence
+Open the serial console at 115200 baud.
+It's on interface 2 of the same USB device.
 
-The [protocol stack](PROTOCOL.md#protocol-stack) maps the layers to
-the C and Python sources. For the configuration sequence, start with
-[the chain](c/chain.c), [the SDM mailbox](c/agilex.c) and [the block
-transfer loop](c/hps_boot.c). The [offline tests](tests/) cover chain
-changes, delayed replies, partial acceptance and error handling.
+If you're using the de25-nano-debian SD card, there are two things to check first.
 
-The [openFPGALoader Agilex implementation](https://github.com/trabucayre/openFPGALoader/blob/6fa658bc3976357ec0602d74a9c22cab791223a6/src/altera.cpp#L1038-L1304)
-helped us interpret the flow register. [cramt's DE25-Nano patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch)
-identified the adapter settings. We compared our implementation with
-Quartus USB traffic and exercised Quartus against a simulated JTAG chain.
-The [experiment log](EVIDENCE.md#evidence) records the results. The
-original captures are private.
+* Make sure there's no `write-on-boot.rpd` on the FIRMWARE partition.
+  The U-Boot script on the card can write this to flash.
+* For HPS-first boot, the HPS IO hash of the FPGA core on the card must match that of the HPS image you're going to use.
+  The boot script checks against the image in flash, which may be different.
+  Versions 0.3 and 0.4 of the HPS image have the same hash.
+
+Booting over JTAG stops the Arm processors.
+If the DE25-Nano is running Linux, first log in to it and do
+
+```
+sudo systemctl halt
+```
+
+Wait for `System halted` on the serial console and leave the power on.
+Then on the PC do
+
+```
+build/de25-nano-jtag boot --mhz 15 de25-nano-hps-image-base_0.4.hps.jic
+```
+
+The `--mhz 15` option transfers the image at 15 MHz.
+The default is 1 MHz.
+
+You should see the U-Boot SPL banner on the serial console, followed by
+`DDR: init success` and `Trying to boot from MMC1`.
+
+On my board I had version 0.3 of the HPS image in flash.
+I could tell which SPL had run from the build date in the banner.
+It was Nov 26 2026 for the SPL in flash and Jun 27 2025 for the one loaded over JTAG.
+The second U-Boot banner was the same in both cases, since that copy of U-Boot came from the SD card.
+
+Check the serial console even if the program reports an error.
+The SPL may already be running.
+
+I've also found this useful when the board hangs on reboot.
+Three times after booting over JTAG, Linux got as far as `Restarting system` and stopped.
+Twice I'd booted with the Python version of this program and
+[once with Quartus](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026).
+Each time I was able to boot the board again over JTAG without cycling the power.
+
+## The JTAG protocol
+
+To work out the [protocol](PROTOCOL.md), I ran the Quartus programmer against
+a [simulated FPGA](EVIDENCE.md#quartus-simulation-separate-from-the-board-measurements)
+and [captured the USB traffic](EVIDENCE.md#evidence) when it programmed the board.
+I also looked at the [JAM files generated by Quartus](EVIDENCE.md#jam-investigation-26-december-2026)
+to see what to send when the FPGA says it's busy.
+
+I used AI extensively in the investigation and in writing the code, tests and documentation.
+
+[cramt's patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch)
+identified the USB-Blaster settings and the
+[Agilex code in openFPGALoader](https://github.com/trabucayre/openFPGALoader/blob/6fa658bc3976357ec0602d74a9c22cab791223a6/src/altera.cpp#L1038-L1304)
+helped with understanding flow control.

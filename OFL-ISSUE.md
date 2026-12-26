@@ -10,7 +10,8 @@ I have a [standalone implementation](https://github.com/jclark/de25-nano-jtag)
 that can boot the board without writing QSPI. The PC sends an HPS-first
 RBF over the onboard USB-Blaster III. On my board, U-Boot SPL started,
 initialized DDR and loaded U-Boot from SD, and I was able to boot Debian.
-I've also tried the FPGA-first factory image in simulation only.
+With Terasic's FPGA-first factory image I got as far as the U-Boot
+prompt, where I stopped autoboot.
 
 Your Agilex code and [cramt's board patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch)
 were helpful starting points. I've written up [the protocol](https://github.com/jclark/de25-nano-jtag/blob/main/PROTOCOL.md)

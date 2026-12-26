@@ -1,8 +1,9 @@
 # JTAG boot on the Terasic DE25-Nano
 
 We used AI extensively to investigate the protocol, write the code and
-tests, and prepare this documentation. The [protocol notes](PROTOCOL.md)
-distinguish measurements on one board from simulator results and inferences.
+tests, and prepare this documentation. See the [protocol reference](PROTOCOL.md)
+for the wire format and the [investigation log](EVIDENCE.md) for the
+hardware measurements, simulator results and their limitations.
 
 This experimental Linux program can boot the Arm processors on a
 DE25-Nano from an image supplied over the board's USB-Blaster III.
@@ -10,19 +11,20 @@ It needs no Quartus installation to load an existing image. The C
 implementation uses libusb and leaves QSPI flash unchanged.
 
 We got interested in this because a board that keeps booting the same
-broken software is hard to recover remotely. On two occasions a warm
-restart stalled before the first bootloader message. Both times the
-JTAG chain still responded and a temporary load brought Debian back
-without a power cycle. The cause of the stalls remains open.
+broken software is hard to recover remotely. Warm restarts stalled before
+the first bootloader message after two Python JTAG boots and also
+[after a Quartus JTAG boot](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026).
+In all three cases the JTAG chain still responded and a temporary load
+brought Debian back without a power cycle. The cause remains open.
 
 ## What works
 
 | Operation | Evidence |
 |---|---|
-| Scan for the Agilex 5 and optional Arm debug port | [Hardware](PROTOCOL.md#5-de25-nano-chain). The Arm port can disappear during configuration. |
-| Read SDM configuration status | [Hardware](PROTOCOL.md#idcode-and-config_status). All seven words matched Quartus. Standalone `status` requires both devices. |
-| HPS-first boot | [Hardware](PROTOCOL.md#volatile-c-boot-after-the-stalled-restart-26-december-2026). SPL started, DDR initialized, U-Boot loaded from SD and Debian booted. |
-| FPGA-first boot with the complete Terasic factory design | [Simulation only](PROTOCOL.md#terasic-fpga-first-factory-image-offline-verification). We verified the image bytes and host transfer. A physical boot remains to be demonstrated. |
+| Scan for the Agilex 5 and optional Arm debug port | [Hardware](EVIDENCE.md#idcode-and-config_status). The Arm port can disappear during configuration. |
+| Read SDM configuration status | [Hardware](EVIDENCE.md#idcode-and-config_status). All seven words matched Quartus. Standalone `status` requires both devices. |
+| HPS-first boot | [Hardware](EVIDENCE.md#volatile-c-boot-after-the-stalled-restart-26-december-2026). SPL started, DDR initialized, U-Boot loaded from SD and Debian booted. |
+| FPGA-first boot with the complete Terasic factory design | [Simulation only](EVIDENCE.md#terasic-fpga-first-factory-image-offline-verification). We verified the image bytes and host transfer. A physical boot remains to be demonstrated. |
 
 The host sends a configuration image to the Agilex Secure Device Manager
 (SDM). In an HPS-first boot the image includes the I/O configuration
@@ -120,5 +122,5 @@ The [openFPGALoader Agilex implementation](https://github.com/trabucayre/openFPG
 helped us interpret the flow register. [cramt's DE25-Nano patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch)
 identified the adapter settings. We compared our implementation with
 Quartus USB traffic and exercised Quartus against a simulated JTAG chain.
-The [experiment log](PROTOCOL.md#evidence) records the results. The
+The [experiment log](EVIDENCE.md#evidence) records the results. The
 original captures are private.

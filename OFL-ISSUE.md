@@ -13,8 +13,8 @@ initialized DDR and loaded U-Boot from SD, and I was able to boot Debian.
 I've also tried the FPGA-first factory image in simulation only.
 
 Your Agilex code and [cramt's board patch](https://github.com/cramt/agilex5-re/blob/8a740ca/tools/board/openfpgaloader-a5eb013b.patch)
-were helpful starting points. I've written up [the protocol and the
-evidence for it](https://github.com/jclark/de25-nano-jtag/blob/main/PROTOCOL.md).
+were helpful starting points. I've written up [the protocol](https://github.com/jclark/de25-nano-jtag/blob/main/PROTOCOL.md)
+and [the evidence for it](https://github.com/jclark/de25-nano-jtag/blob/main/EVIDENCE.md).
 Three observations seem particularly relevant to the existing Agilex code.
 
 - The Arm debug port can disappear while waiting for the reply to SDM

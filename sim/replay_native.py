@@ -1,4 +1,4 @@
-"""Compare native output with the standalone captures in PROTOCOL.md."""
+"""Compare native output with the standalone captures in EVIDENCE.md."""
 import argparse
 from collections import deque
 from pathlib import Path

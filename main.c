@@ -29,6 +29,7 @@ static void usage(FILE *out)
           "       de25-nano-jtag extract INPUT OUTPUT.rbf\n"
           "INPUT is an HPS-first or FPGA-first RBF, RPD, raw flash dump or JIC.\n"
           "Use - to read stdin. Inspect and extract are offline. Extract creates a new file.\n"
+          "Boot transfers the image at 15 MHz by default. Use --mhz 1 for 1 MHz.\n"
           "Boot interrupts the CPU. Stop Linux cleanly first. Physical recovery\n"
           "may be required if the transfer fails. Boot never writes flash.\n", out);
 }
@@ -106,7 +107,7 @@ int main(int argc, char **argv)
     };
     enum command command;
     const char *serial = NULL;
-    unsigned mhz = 1;
+    unsigned mhz = 15;
     if (argc < 2)
         goto invalid;
     if (!strcmp(argv[1], "scan"))

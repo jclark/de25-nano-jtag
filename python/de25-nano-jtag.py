@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from de25_jtag import NAMES, Cable, scan, status
-from hps_boot import boot, check_image
+from hps_boot import DEFAULT_MHZ, boot, check_image
 
 
 def show_status(words: list[int]) -> None:
@@ -35,8 +35,8 @@ def main() -> None:
         "--mhz",
         type=int,
         choices=(1, 15),
-        default=1,
-        help="JTAG transfer clock in MHz after discovery (default 1)",
+        default=DEFAULT_MHZ,
+        help="JTAG transfer clock in MHz after discovery (default %(default)s)",
     )
     load.add_argument(
         "--simulate", action="store_true", help="use an in-memory model only, without USB access"

@@ -221,7 +221,7 @@ It does not establish the actual phase 1 status or an SPL start.
   extra bypass clock. With busy asserted only for the first two polls
   of the first block (once), Quartus sent 4096, 2048, 4096, 8192 bytes
   and continued growing. Both cases completed in simulation.
-* The standalone Python loader defaults to 1 MHz, a 4096-byte minimum block
+* The original Python loader used 1 MHz, a 4096-byte minimum block
   and a 524288-byte cap. It chunks long MPSSE writes at 32768 bytes
   while keeping Shift-DR active. It uses 39 clocks per mailbox
   scan on both chains. Pad the 34-bit TDI word with four leading zeros

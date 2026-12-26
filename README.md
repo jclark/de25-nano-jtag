@@ -132,11 +132,10 @@ Wait for `System halted` on the serial console and leave the power on.
 On the PC do
 
 ```
-build/de25-nano-jtag boot --mhz 15 de25-nano-hps-image-base_0.4.hps.jic
+build/de25-nano-jtag boot de25-nano-hps-image-base_0.4.hps.jic
 ```
 
-The `--mhz 15` option transfers the image at 15 MHz.
-The default is 1 MHz.
+The image is transferred at 15 MHz by default. Use `--mhz 1` to transfer it at 1 MHz.
 
 You should see the U-Boot SPL banner on the serial console, followed by
 `DDR: init success` and `Trying to boot from MMC1`.

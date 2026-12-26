@@ -18,6 +18,7 @@ from de25_jtag import (
     decode_ids,
 )
 
+DEFAULT_MHZ = 15
 FLOW, PROGRAM = 0x208, 0x002
 PREFIX = bytes.fromhex("ff ff ff ff 00 2a 7e a1")
 DR = bytes.fromhex("4b 02 01")
@@ -168,7 +169,7 @@ class Loader(Generic[C]):
             extra = 0
         self.cable.write(bytes([0x4B, 2, 3 | (extra << 7)]) + IDLE7)
 
-    def transfer(self, image: bytes | bytearray, mhz: int = 1) -> list[int]:
+    def transfer(self, image: bytes | bytearray, mhz: int = DEFAULT_MHZ) -> list[int]:
         offset, _ = self.flow(7)
         if offset:
             raise ValueError(f"unexpected initial offset {offset:#x}")
@@ -204,7 +205,7 @@ class Loader(Generic[C]):
         return status
 
 
-def boot(cable: CableIO, image: bytes | bytearray, *, mhz: int = 1) -> list[int]:
+def boot(cable: CableIO, image: bytes | bytearray, *, mhz: int = DEFAULT_MHZ) -> list[int]:
     if mhz not in (1, 15):
         raise ValueError("transfer clock must be 1 or 15 MHz")
     check_image(image)

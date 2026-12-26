@@ -71,9 +71,9 @@ def main():
     for name, token, command in [
         ("20261225-190126-9gxbnlo1", None, ["scan"]),
         ("20261225-190702-xijkv96f", 0x695418DA, ["status"]),
-        ("20261225-192610-m_w2u4ic", 0x24BAD8CC, ["boot", args.image]),
+        ("20261225-192610-m_w2u4ic", 0x24BAD8CC, ["boot", "--mhz", 1, args.image]),
         ("20261225-194023-rt58uuw_", 0x8904EAA2, ["boot", "--mhz", 15, args.image]),
-        ("20261226-041018-_d3oa30q", 0x9F79EF12, ["boot", "--mhz", 15, args.image]),
+        ("20261226-041018-_d3oa30q", 0x9F79EF12, ["boot", args.image]),
     ]:
         verify(args.directory / name / "usb.pcap", token, command)
 

@@ -102,7 +102,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("scan", "status", "boot"))
     parser.add_argument("image", type=Path, nargs="?")
-    parser.add_argument("--mhz", type=int, choices=(1, 15), default=1)
+    parser.add_argument("--mhz", type=int, choices=(1, 15))
     parser.add_argument("--mode", default="dual", choices=MODES)
     parser.add_argument("--pair-ack", action="store_true", help="return raw 3 for the initial pair")
     parser.add_argument(
@@ -138,7 +138,11 @@ def main():
         request_poll=args.request_poll,
         status_gap=args.status_gap,
     )
-    extra = ["--mhz", args.mhz, args.image] if args.image else []
+    extra = []
+    if args.image:
+        if args.mhz is not None:
+            extra.extend(["--mhz", args.mhz])
+        extra.append(args.image)
     result = run(model, args.command, *extra, input_data=data)
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)

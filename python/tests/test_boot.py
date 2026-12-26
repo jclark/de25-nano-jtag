@@ -39,7 +39,7 @@ class BootTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "configuration error"):
                             boot(cable, IMAGE, mhz=15)
                     else:
-                        boot(cable, IMAGE, mhz=15)
+                        boot(cable, IMAGE)
                 from de25_jtag import FINISH, QUERY
 
                 writes = [call.args[0] for call in write.call_args_list]
@@ -47,6 +47,12 @@ class BootTests(unittest.TestCase):
                 self.assertEqual(writes[:fast].count(QUERY + FINISH), 2)
                 self.assertEqual(writes[fast - 1], QUERY + FINISH)
                 self.assertEqual(writes[-2:], [b"\x86\x1d\x00", b"\x80\x6a\x9b"])
+
+    def test_slow_transfer_clock(self, sleep):
+        cable = SimCable(IMAGE)
+        with patch.object(cable, "write", wraps=cable.write) as write:
+            boot(cable, IMAGE, mhz=1)
+        self.assertNotIn(b"\x86\x01\x00", [call.args[0] for call in write.call_args_list])
 
     def test_transfer_deadline(self, sleep):
         large = bytearray(16 * 1024 * 1024)

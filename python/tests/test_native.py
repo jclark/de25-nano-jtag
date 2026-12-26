@@ -285,7 +285,7 @@ class NativeTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 log = []
                 model = Model(IMAGE, mode, lambda *a, log=log: log.append(a))
-                out = self.invoke(model, "boot", "--mhz", 15, self.file)
+                out = self.invoke(model, "boot", self.file)
                 self.assertIn(STATUS, out)
                 self.assertEqual(model.cable.chip.offset, len(IMAGE))
                 self.assertEqual(model.cable.chip.arm, mode == "static")
@@ -311,7 +311,7 @@ class NativeTests(unittest.TestCase):
             reply(words)
 
         chip.response = delay
-        self.invoke(model, "boot", self.file)
+        self.invoke(model, "boot", "--mhz", 1, self.file)
         self.assertNotIn(FAST, model.writes)
         # Drain, SYNC, command 5 and final status each select RESPONSE once.
         self.assertEqual(sum(row[0].startswith("IR ") and " 202 " in row[0] for row in log), 4)

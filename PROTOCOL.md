@@ -312,8 +312,10 @@ does not authenticate them or validate container checksums.
 
 ### Transfer and completion
 
-Keep discovery, configuration request and rediscovery at 1 MHz. The
-transfer may switch to 15 MHz until the final status read. Require an
+Keep discovery, configuration request and rediscovery at 1 MHz. By
+default both loaders switch to 15 MHz for the transfer and restore
+1 MHz after the final status read. With `--mhz 1` the clock stays at
+1 MHz throughout. Require an
 initial offset of zero. Start with 4 KiB blocks and double on progress
 up to 512 KiB. Halve on busy or no progress, with a 4 KiB floor. Reject
 offsets outside the submitted interval. Resume at the exact accepted

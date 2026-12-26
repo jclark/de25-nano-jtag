@@ -1,10 +1,10 @@
 # Choosing an earlier kernel or U-Boot
 
 Resetting the board leaves the SD card's boot choices intact. Intervene
-one step before the part that failed. Follow [the live session
-procedure](HANDOFF.md#one-coordinated-live-session) for permission,
-capture, compatibility and pending flash checks. Both normal boot and
-`bootd` can run a pending flash update. Keep the serial console available.
+one step before the part that failed. Arrange permission and serial
+capture before a live session. Follow the [board setup instructions](README.md#using-the-board)
+to check image compatibility and pending flash updates. Both normal boot
+and `bootd` can run a pending flash update. Keep the serial console available.
 
 ## When full U-Boot works
 

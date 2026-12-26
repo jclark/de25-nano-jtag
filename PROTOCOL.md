@@ -2,7 +2,7 @@
 
 Working notes, 25–26 December 2026. Both Quartus and the standalone
 loader booted a temporary HPS image on the board without writing QSPI.
-See [HANDOFF.md](HANDOFF.md) for the boot sequence and prerequisites.
+See the [README](README.md) for the boot sequence and prerequisites.
 
 ## Protocol stack
 

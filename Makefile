@@ -1,6 +1,6 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
-CPPFLAGS += -Ic -D_POSIX_C_SOURCE=200809L
+CPPFLAGS += -I. -D_POSIX_C_SOURCE=200809L
 WARN = -std=c11 -Wall -Wextra -Wpedantic -Wformat=2 -Wstrict-prototypes
 BUILD ?= build
 # Allow a locally unpacked Debian development package on runtime-only systems.
@@ -12,27 +12,27 @@ USB_CFLAGS = $(shell pkg-config --cflags libusb-1.0)
 USB_LIBS = $(shell pkg-config --libs libusb-1.0)
 endif
 
-CORE = $(addprefix $(BUILD)/,main.o image.o ftdi.o mpsse.o jtag.o chain.o agilex.o hps_boot.o)
-OBJECTS = $(CORE) $(BUILD)/usb.o $(BUILD)/fake_usb.o
+OBJDIR = $(BUILD)/obj
+CORE = $(addprefix $(OBJDIR)/,main.o image.o ftdi.o mpsse.o jtag.o chain.o agilex.o hps_boot.o)
+OBJECTS = $(CORE) $(OBJDIR)/usb.o $(OBJDIR)/fake_usb.o
 PROGRAM = $(BUILD)/de25-nano-jtag
 OFFLINE = $(BUILD)/offline
 
 .PHONY: all check clean
 all: $(PROGRAM)
-$(PROGRAM): $(CORE) $(BUILD)/usb.o
+$(PROGRAM): $(CORE) $(OBJDIR)/usb.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(USB_LIBS) $(LDLIBS)
 $(OFFLINE): $(OBJECTS)
 	$(CC) $(LDFLAGS) -Wl,--wrap=main,--wrap=getrandom -o $@ $^ $(LDLIBS)
-$(BUILD)/usb.o $(BUILD)/fake_usb.o: CPPFLAGS += $(USB_CFLAGS)
-$(BUILD)/%.o: c/%.c | $(BUILD)
+$(OBJDIR)/usb.o $(OBJDIR)/fake_usb.o: CPPFLAGS += $(USB_CFLAGS)
+$(OBJDIR)/%.o: %.c | $(OBJDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
-$(BUILD)/fake_usb.o: tests/fake_usb.c | $(BUILD)
+$(OBJDIR)/fake_usb.o: tests/fake_usb.c | $(OBJDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
-$(BUILD):
+$(OBJDIR):
 	mkdir -p $@
 check: $(PROGRAM) $(OFFLINE)
-	python3 -m unittest -v
-	DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest discover -s tests -v
+	cd python && DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest discover -s tests -v
 clean:
 	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(PROGRAM) $(OFFLINE)
 -include $(OBJECTS:.o=.d)

@@ -1,4 +1,4 @@
-/* Test executable only. Pipe USB requests to sim/native.py. No libusb. */
+/* Test executable only. Pipe USB requests to python/sim/native.py. No libusb. */
 #include <libusb.h>
 #include "common.h"
 

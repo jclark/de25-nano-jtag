@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run the installed Quartus tools in a simulation-only namespace.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 umask 077
 mkdir -p work
 root=${DE25_QUARTUS:-$HOME/altera/26.3}
@@ -12,5 +12,5 @@ exec bwrap --die-with-parent --unshare-all --new-session --clearenv \
     --ro-bind /etc/group /etc/group --dir /sys --dev /dev --proc /proc \
     --tmpfs /tmp --dir /home/sim --setenv HOME /home/sim --setenv USER sim \
     --ro-bind "$root" /opt/altera --setenv PATH /opt/altera/quartus/bin:/usr/bin:/bin \
-    --ro-bind "$PWD/sim" /sim --ro-bind "$PWD/v0.5.hps.rbf" /image.hps.rbf \
+    --ro-bind "$PWD/python/sim" /sim --ro-bind "$PWD/v0.5.hps.rbf" /image.hps.rbf \
     --bind "$PWD/work" /work --chdir /work "$@"

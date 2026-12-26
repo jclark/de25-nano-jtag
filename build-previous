@@ -45,5 +45,5 @@ if [[ ${prefix%% *} != 39ae82f4fa4f0f427aecf7e91bc2827b131408f3079b15f39787a5c41
     echo "Unexpected configuration firmware or HPS I/O settings" >&2
     exit 1
 fi
-./de25-nano-jtag boot --simulate "$dir/previous.hps.rbf"
+python/de25-nano-jtag.py boot --simulate "$dir/previous.hps.rbf"
 sha256sum "$dir/previous.hps.rbf"

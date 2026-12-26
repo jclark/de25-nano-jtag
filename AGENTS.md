@@ -30,25 +30,30 @@ the owner's explicit request.
 
 ## Code and tests
 
-* `c/` contains the standalone C program. The [protocol stack](PROTOCOL.md#protocol-stack)
-  maps each layer to its C and Python implementation.
-* `de25-nano-jtag`, `de25_jtag.py` and `hps_boot.py` are the Python
-  reference. Keep shared protocol behavior consistent. Python boots
-  HPS-first RBFs. C also handles FPGA-first and converts flash layouts.
-* `sim/` contains the TAP and cable models, native harness and replay
-  code. Keep client-specific behavior selectable. Put Python tests in
-  the top-level `test_*.py` files and native CLI tests in `tests/`.
+* The standalone C program is in the repository root. The
+  [protocol stack](PROTOCOL.md#protocol-stack) maps each layer to its
+  C and Python implementation. `tests/fake_usb.c` is linked only into
+  the offline test executable.
+* `python/` contains the reference implementation and tools. Its CLI
+  is `python/de25-nano-jtag.py`. Keep shared protocol behavior consistent.
+  Python boots HPS-first RBFs. C also handles FPGA-first and converts flash layouts.
+* `python/sim/` contains the TAP and cable models, native harness and replay
+  code. Keep client-specific behavior selectable. Put tests for both
+  implementations in `python/tests/`.
   Use synthetic fixtures so the suite works without private files.
-* `capture.py` records live USB and serial traffic. `decode.py` reads
+* `python/capture.py` records live USB and serial traffic. `python/decode.py` reads
   saved captures offline. Keep raw recordings under a private directory
   in `/var/tmp/de25-nano-jtag/`. Use ignored `work/` for generated
   images, vendor output and scratch files, and `build/` for binaries.
   Keep large files out of `/tmp` and generated artifacts out of Git.
 
 Run `make check` after code changes. It builds both C executables and
-runs both test suites offline. For a protocol change, test the outgoing
-scans as well as the result. Use `python3 -m sim.native` for simulated
-C operations, `boot --simulate` for Python and `sim/isolated` for
+runs the offline tests.
+
+For a protocol change, test the outgoing scans as well as the result.
+Use `cd python && python3 -m sim.native` for simulated C operations
+(paths are relative to `python/`), `python/de25-nano-jtag.py boot --simulate`
+for Python and `python/sim/isolated` for
 Quartus simulation. See [replay instructions](EVIDENCE.md#native-driver-replay)
 when the private recordings are available. A simulated transfer cannot
 establish that SPL ran on a board.

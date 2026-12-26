@@ -34,7 +34,7 @@ make
 ```
 
 The executable is `build/de25-nano-jtag`.
-The file `de25-nano-jtag` in the top-level directory is an earlier Python version
+There's also an earlier [Python version](python/de25-nano-jtag.py)
 which handles only HPS-first RBF files.
 
 The tests (`make check`) need `python3` and `python3-serial`, but don't need a board.

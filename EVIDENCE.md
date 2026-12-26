@@ -31,7 +31,7 @@ board.txt, tcpdump.log and console.log. The serial console was quiet during the 
 | 20261225-194023-rt58uuw_ | standalone 15 MHz boot after stalled restart | 3,690 | 18 blocks, SPL, U-Boot and Debian |
 
 All captures passed the length checks with zero kernel drops.
-Run `python3 decode.py DIRECTORY` to check and decode one offline. Output
+Run `python3 python/decode.py DIRECTORY` to check and decode one offline. Output
 shows the whole chain. "in" is TDI, "out" is TDO, with bit 0 shifted first.
 For long scans the display is limited to the first 64 bits. Idle counts
 are extra clocks spent in Run-Test/Idle before the scan.
@@ -134,7 +134,7 @@ See the [decoded status words](PROTOCOL.md#decoded-config_status).
 
 ## Quartus simulation, separate from the board measurements
 
-Quartus Pro 26.3 includes a Simulator cable. The scripts in sim/ run
+Quartus Pro 26.3 includes a Simulator cable. The scripts in python/sim/ run
 the real programmer against a software TAP using private loopback, no
 USB nodes and a separate jtagd with hardware discovery disabled.
 The simulated cable protocol starts with RQ3. Replying 3 selects a
@@ -230,8 +230,8 @@ It does not establish the actual phase 1 status or an SPL start.
   scan, exact pause lengths, command batching and final checks differ
   from Quartus. The original code required IDLE. The
   [phase 1 completion checks](PROTOCOL.md#7-hps-boot) now also cover CONFIG. The purpose of IR 017 remains open.
-* Run `./de25-nano-jtag boot --simulate v0.5.hps.rbf` for the Python
-  cable model, or `sim/isolated /sim/probe boot dual` to observe the
+* Run `python/de25-nano-jtag.py boot --simulate v0.5.hps.rbf` for the Python
+  cable model, or `python/sim/isolated /sim/probe boot dual` to observe the
   actual Quartus programmer driving the Simulator cable. The latter
   saves each block in a private work/ subdirectory. Both paths share
   the same model of SDM replies. Agreement on the outgoing image
@@ -299,7 +299,7 @@ needed to send the image. The recorder used the separate HPS UART.
 * IR 002 used 8N + 65 clocks in the standalone run. Quartus used
   8N + 71, with six leading zero bits. Both worked. The standalone
   write-only shifts avoided reading back the entire payload. Run
-  `python3 decode.py DIRECTORY --image v0.5.hps.rbf` to verify each
+  `python3 python/decode.py DIRECTORY --image v0.5.hps.rbf` to verify each
   block against the source at its accepted offset. Both runs finished
   at 0xd4000. The standalone run shifted 1,421,184 payload bytes with
   retransmissions for an 868,352-byte image. The USB capture contained
@@ -411,7 +411,7 @@ recordings in this document. To reproduce on the development PC, run
 
 ```sh
 make check
-python3 -m sim.replay_native /var/tmp/de25-nano-jtag v0.5.hps.rbf
+PYTHONPATH=python python3 -m sim.replay_native /var/tmp/de25-nano-jtag v0.5.hps.rbf
 ```
 
 The replay supplies the captured SYNC token through a test-only link
@@ -450,9 +450,9 @@ exercised the nonzero high field. Initial busy remains a simulator case.
 These examples use the offline C binary built by `make check`.
 
 ```sh
-python3 -m sim.native boot --mode drop --pair-ack --request-poll 2232 v0.5.hps.rbf
-python3 -m sim.native boot --mode high v0.5.hps.rbf
-python3 -m sim.native boot --mode phase1 --status-gap 130 v0.5.hps.rbf
+PYTHONPATH=python python3 -m sim.native boot --mode drop --pair-ack --request-poll 2232 v0.5.hps.rbf
+PYTHONPATH=python python3 -m sim.native boot --mode high v0.5.hps.rbf
+PYTHONPATH=python python3 -m sim.native boot --mode phase1 --status-gap 130 v0.5.hps.rbf
 ```
 
 * `drop` removes Arm on the first command 5 response poll. The original
@@ -466,7 +466,7 @@ python3 -m sim.native boot --mode phase1 --status-gap 130 v0.5.hps.rbf
   supplies them once, then IDLE with both done bits set. `--status-gap`
   inserts empty polls before word 4. Only FPGA-first needed a second
   status query in the delayed INIT_DONE test.
-* The [peer](sim/peer.py) accepts a `trailing` argument of `lookahead`
+* The [peer](python/sim/peer.py) accepts a `trailing` argument of `lookahead`
   (default), `zero` or `retained` for JAM's reused buffer. Each checks
   the prefix, every payload byte, the extra bit and the scan length
   including any Arm bypass bit.
@@ -672,8 +672,8 @@ and 1,568,749 outgoing MPSSE bytes respectively.
 FPGA-only design.** The differences that matter here are the chain
 during reconfiguration and what counts as completion. JAM itself has
 no boot-order branch for either. This comparison covers Quartus Pro
-26.3.0 build 114, JAM 2.0 algorithm 68, the [peer](sim/peer.py),
-[mailbox](c/agilex.c) and [transfer loop](c/hps_boot.c) at `61f16b315fac` and
+26.3.0 build 114, JAM 2.0 algorithm 68, the [peer](python/sim/peer.py),
+[mailbox](agilex.c) and [transfer loop](hps_boot.c) at `61f16b315fac` and
 [OFL](https://github.com/trabucayre/openFPGALoader/blob/6fa658bc3976357ec0602d74a9c22cab791223a6/src/altera.cpp#L1038-L1304)
 at `6fa658bc3976`. All new runs were offline. Board results below are
 from the earlier recordings.
@@ -784,12 +784,12 @@ for CONFIGURE. Extract the factory RBF for a volatile boot comparison.
 
 ### Running the algorithm and identifying the target
 
-For playback, copy the setup from [sim/probe](sim/probe) into the
-private work directory and run the copy with `sim/isolated`. Keep its
+For playback, copy the setup from [python/sim/probe](python/sim/probe) into the
+private work directory and run the copy with `python/sim/isolated`. Keep its
 Simulator-only cable check. In that namespace substitute
 `quartus_jli -c 1 -a CONFIGURE /work/<dir>/pfg-v0.5.hps.rbf.jam` for
 the programmer line. For the native comparison use the original
-`quartus_pgm` command with the corresponding RBF. `sim/series` alone
+`quartus_pgm` command with the corresponding RBF. `python/sim/series` alone
 runs only that native path.
 
 In a private copy of the peer, select the matching RBF for byte checks,

@@ -20,8 +20,8 @@ the OFL checkout unchanged.
 
 1. Read [protocol sections 5–7](PROTOCOL.md#5-de25-nano-chain) and the
    [Quartus simulation and native boot results](EVIDENCE.md). Compare
-   [the device model](sim/peer.py), [the mailbox code](c/agilex.c),
-   [the transfer loop](c/hps_boot.c) and the Agilex functions in
+   [the device model](python/sim/peer.py), [the mailbox code](agilex.c),
+   [the transfer loop](hps_boot.c) and the Agilex functions in
    `../openFPGALoader/src/altera.cpp`. Record the revisions used.
 2. Check the installed Quartus Pro 26.3 tools under
    `~/altera/26.3/quartus/bin/`, their local help and Altera's
@@ -74,9 +74,9 @@ Use the following questions to guide the investigation.
 ## Check and document the results
 
 For ambiguous branches, use the existing traces or vary one simulated
-reply at a time. [sim/isolated](sim/isolated) runs Quartus with private
+reply at a time. [python/sim/isolated](python/sim/isolated) runs Quartus with private
 loopback and no USB devices. For example, from the repository root run
-`sim/isolated /sim/series dual single static short once`. This exercises
+`python/sim/isolated /sim/series dual single static short once`. This exercises
 the native Quartus programmer with an RBF. It does **not** execute JAM.
 The model drops Arm on reset after the reply in dual mode. Hardware may
 lose Arm while command 5 is still pending.

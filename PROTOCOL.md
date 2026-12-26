@@ -19,13 +19,13 @@ shown as integers.
 
 | Layer | Interface | Native implementation | Python reference |
 |---|---|---|---|
-| [1. USB](#1-usb-transport) | Control requests and bulk transfers | [usb.c](c/usb.c) | [Cable](de25_jtag.py) |
-| [2. FTDI](#2-ftdi-channel-a) | Channel setup and payload stream | [ftdi.c](c/ftdi.c) | `connected`, `packet_data` |
-| [3. MPSSE](#3-mpsse-command-stream) | Clock sequences and sampled bits | [mpsse.c](c/mpsse.c) | `connected`, [shift and sample](hps_boot.py) |
-| [4. JTAG](#4-jtag-scans) | Whole-chain IR and DR scans | [jtag.c](c/jtag.c) | `shift`, `instruction`, `data_scan` |
-| [5. Chain](#5-de25-nano-chain) | FPGA instructions and register values | [chain.c](c/chain.c) | `decode_ids`, `Loader.select`, `Loader.scans` |
-| [6. Agilex](#6-agilex-configuration) | SDM requests, flow control and program blocks | [agilex.c](c/agilex.c) | `query`, `Loader.command`, `flow`, `block` |
-| [7. HPS boot](#7-hps-boot) | Image layout, transfer and completion for both boot orders | [image.c](c/image.c), [hps_boot.c](c/hps_boot.c) | HPS-first only, `check_image`, `Loader.transfer`, `boot` |
+| [1. USB](#1-usb-transport) | Control requests and bulk transfers | [usb.c](usb.c) | [Cable](python/de25_jtag.py) |
+| [2. FTDI](#2-ftdi-channel-a) | Channel setup and payload stream | [ftdi.c](ftdi.c) | `connected`, `packet_data` |
+| [3. MPSSE](#3-mpsse-command-stream) | Clock sequences and sampled bits | [mpsse.c](mpsse.c) | `connected`, [shift and sample](python/hps_boot.py) |
+| [4. JTAG](#4-jtag-scans) | Whole-chain IR and DR scans | [jtag.c](jtag.c) | `shift`, `instruction`, `data_scan` |
+| [5. Chain](#5-de25-nano-chain) | FPGA instructions and register values | [chain.c](chain.c) | `decode_ids`, `Loader.select`, `Loader.scans` |
+| [6. Agilex](#6-agilex-configuration) | SDM requests, flow control and program blocks | [agilex.c](agilex.c) | `query`, `Loader.command`, `flow`, `block` |
+| [7. HPS boot](#7-hps-boot) | Image layout, transfer and completion for both boot orders | [image.c](image.c), [hps_boot.c](hps_boot.c) | HPS-first only, `check_image`, `Loader.transfer`, `boot` |
 
 The scan lengths below distinguish FPGA register bits, Arm bypass bits
 and adapter padding. Clock rates, idle counts, block sizes and timeouts

@@ -10,6 +10,9 @@ from .cable import SimCable
 from .peer import MODES
 
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
 class Model:
     def __init__(self, image=b'', mode='dual', trace=None, **options):
         self.cable = SimCable(image, mode, trace, **options)
@@ -36,7 +39,7 @@ class Model:
 
 
 def run(model, *args, token=None, fault=None, input_data=None):
-    binary = os.environ.get('DE25_OFFLINE', 'build/offline')
+    binary = os.environ.get('DE25_OFFLINE', str(ROOT / 'build/offline'))
     env = os.environ.copy()
     if fault:
         env['DE25_USB_FAULT'] = fault
@@ -104,8 +107,9 @@ def main():
             data = sys.stdin.buffer.read(16 * 1024 * 1024 + 4097)
         # The simulated chip compares the payload against the compact RBF.
         # Fixture tests also check conversion against independent known bytes.
-        Path('work').mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir='work') as folder:
+        work = ROOT / 'work'
+        work.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work) as folder:
             rbf = Path(folder) / 'expected.rbf'
             result = run(Model(), 'extract', args.image, rbf, input_data=data)
             if result.returncode:

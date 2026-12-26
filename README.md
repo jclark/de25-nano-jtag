@@ -1,28 +1,25 @@
 # DE25-Nano JTAG boot
 
-This is an experimental program for booting a Terasic DE25-Nano over JTAG
-from a PC running Linux.
+This program boots a Terasic DE25-Nano over JTAG from a Linux PC.
 It uses the same USB cable as the serial console.
 You don't need Quartus.
 
-If the board hangs on reboot, you can often get it going again without cycling the power.
-This is particularly useful if you're working remotely.
-On three occasions when I tried to reboot Linux after booting over JTAG,
-the last thing I saw on the serial console was `Restarting system`.
-Twice I'd booted with the Python version of this program and
-[once with Quartus](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026).
-Each time I was able to boot the board again over JTAG.
+Normally the board reads its boot image from QSPI flash when you turn it on.
+With JTAG you can supply the image from your PC instead, leaving the flash alone.
+I've used this to [get the board going again](EVIDENCE.md#warm-restart-after-a-quartus-jtag-boot-26-december-2026)
+when it hung on reboot, without having to cycle the power.
+You can also try a different version of the first stage of U-Boot (the SPL)
+without having to write it to flash.
 
-I've been using it with [de25-nano-debian](https://github.com/jclark/de25-nano-debian),
-which uses what Altera calls HPS-first boot.
-Normally the board reads the image for the HPS (Hard Processor System) from QSPI flash.
-This image includes the first stage of U-Boot, called the SPL.
-The SPL initializes the DDR memory and loads the rest of U-Boot from the SD card.
-U-Boot then loads the FPGA core and boots Linux, both from the SD card.
-
-Suppose you want to try a different version of the SPL.
-You can supply the HPS image from your PC without having to write the flash or change the SD card.
-When you power cycle the board it will boot from flash as usual.
+One reason I find this interesting is that the boot image determines
+whether Linux on the board has access to the flash itself.
+With Terasic's factory image it doesn't.
+With the HPS (Hard Processor System) image from
+[de25-nano-debian](https://github.com/jclark/de25-nano-debian)
+the flash is available to Linux as `/dev/mtd0`.
+So even on a board with the factory image still in flash,
+it should be possible to boot the HPS image over JTAG,
+start Debian from the SD card and [write the flash from Linux](EVIDENCE.md#factory-or-damaged-qspi-contents).
 
 ## Building from source
 
@@ -42,7 +39,12 @@ This runs Ruff, ty and pytest. You don't need a board.
 
 ## Boot images
 
-The examples use `de25-nano-hps-image-base_0.4.hps.jic` from
+The examples use what Altera calls HPS-first boot.
+The HPS image includes the SPL, which initializes DDR memory and loads
+the rest of U-Boot from the SD card.
+U-Boot then loads the FPGA core and boots Linux, both from the SD card.
+
+The file used here is `de25-nano-hps-image-base_0.4.hps.jic` from
 [release v0.5 of de25-nano-debian](https://github.com/jclark/de25-nano-debian/releases/tag/v0.5).
 
 ```
@@ -111,6 +113,11 @@ If you're using the de25-nano-debian SD card, there are two things to check firs
 * For HPS-first boot, the HPS IO hash of the FPGA core on the card must match that of the HPS image you're going to use.
   The boot script checks against the image in flash, which may be different.
   Versions 0.3 and 0.4 of the HPS image have the same hash.
+
+With Terasic's factory image still in flash, the v0.5 boot script
+will skip the FPGA core when it reads the factory image and carry on booting Linux.
+If you get access to `/dev/mtd0` this way, save the factory contents before replacing them.
+The automatic backup is made by U-Boot and you won't get it if you write the flash from Linux.
 
 Booting over JTAG stops the Arm processors.
 If the board has hung at `Restarting system`, go straight to the `boot` command below.

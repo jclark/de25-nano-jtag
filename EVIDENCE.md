@@ -347,18 +347,36 @@ image needs a separate compatibility check before allowing phase 2.
 
 ## Factory or damaged QSPI contents
 
-The following is inferred from the boot script. The hardware trials used
-working project flash. A volatile HPS load requires the SDM to respond
-over JTAG. It can supply phase 1 without repairing the stored image.
-Full U-Boot and Debian still require working SD boot files in this setup.
+The hardware trials used working HPS-first flash. The factory trial
+supplied Terasic's image over JTAG. The case of interest here is the
+reverse, with Terasic's image in flash and the Debian HPS image supplied
+over JTAG. The following checks were offline.
 
-In the sibling project's `packages/boot/boot.cmd`, a nonzero QSPI clock
-indicates direct flash access. If the script reads flash successfully,
-it expects HPIO at 0x200000. The factory image has IO there instead
-(see `how-it-works.md`), so the script skips the core even if it matches
-the temporary HPS image. If the probe or read fails the script attempts
-the core unchecked. With SDM ownership it skips the core and a pending
-`write-on-boot.rpd` can trigger a flash write. Check for that file first.
+The v0.5 boot.scr and u-boot.itb from de25-nano-u-boot 0.9 match the
+files on the test card by SHA-256. There are two separate decisions.
+
+* [boot.cmd](https://github.com/jclark/de25-nano-debian/blob/v0.5/packages/boot/boot.cmd)
+  uses the QSPI clock reported by the SPL to decide whether the SDM
+  kept the flash. Only in that case does it act on `write-on-boot.rpd`.
+  With direct flash access it checks the SD core against the image
+  **in flash**. Terasic's image has IO at 0x200000 where the script
+  expects HPIO. A successful read therefore skips the core and its
+  overlays and continues to the Linux menu. If the probe or read fails
+  the script tries the core unchecked.
+* [ft_board_setup](https://github.com/jclark/de25-nano-debian/blob/v0.5/u-boot/qspi-flash.patch)
+  enables QSPI in the Linux device tree if it has a clock rate and
+  the flash responds to a probe. This does not depend on loading
+  the core. The remaining hardware question is whether Linux gets a
+  working `/dev/mtd0` in this combination.
+
+On 26 December I ran the v0.5 [de25-fpga](https://github.com/jclark/de25-nano-debian/blob/v0.5/packages/fpga-tools/de25-fpga)
+with `DE25_TEST_ROOT` and a regular file containing the archived 16 MiB
+factory readback in place of `/dev/mtd0`. `flash-write base` took the
+direct path. All 2,531,328 bytes matched the packaged hps.rpd.
+It neither staged a write for U-Boot nor saved the original flash
+contents. The automatic backup is part of the U-Boot path.
+This test starts with the device present and exercises the tool's
+file backend, not the flash hardware.
 
 A possible JTAG-specific boot path would associate the temporary HPS
 image's HPS I/O hash with this boot only, check the SD core against it

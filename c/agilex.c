@@ -133,13 +133,15 @@ int agilex_flow(struct chain *c, bool first, uint64_t *offset, bool *busy)
     int64_t deadline = now_ms() + 3000;
     uint64_t last = 0;
     for (int i = 0; i < 512; ++i) {
-        struct scan scan = {.data = i ? 1 : first ? 7 : 0};
+        /* JAM repeats 7 at startup. After a block only a busy reply
+           with bits 36..32 clear calls for a 1 on the next scan. */
+        struct scan scan = {.data = first ? 7 : (i && !(last >> 32))};
         TRY(chain_exchange(c, FLOW, IDLE, 37, CLOCKS, &scan, 1));
         last = scan.data;
         if (scan.data & 2)
             return fail("configuration flow error %#llx", (unsigned long long)scan.data);
         if (!(scan.data & 1)) {
-            *offset = scan.data;
+            *offset = scan.data & 0xfffffffc;  /* word count in bits 31..2, in bytes */
             *busy = i != 0;
             return 0;
         }

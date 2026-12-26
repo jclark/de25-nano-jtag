@@ -123,6 +123,16 @@ class ImageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(statuses, [len(FULL)] * 2)
 
+    def test_only_fpga_first_repeats_status(self):
+        for image, queries in [(PHASE_ONE, 1), (FULL, 2)]:
+            log = []
+            model = Model(image, 'init-wait', lambda *a: log.append(a), status_gap=130)
+            result = run(model, 'boot', '-', input_data=image)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(model.cable.chip.status_queries, queries)
+            self.assertEqual(log.count(('command', '00000005')), 1)
+            self.assertEqual(sum(row[2] for row in log if row[0] == 'program'), len(image))
+
     def test_fpga_first_rejects_error_before_init_done(self):
         model = Model(FULL)
         chip = model.cable.chip

@@ -117,12 +117,15 @@ class Loader:
 
     def flow(self, first):
         deadline = time.monotonic() + 3
+        request = first
         for i in range(512):
-            value, = self.scans(FLOW, 37, [1 if i else first])
+            value, = self.scans(FLOW, 37, [request])
             if value & 2:
                 raise ValueError(f'configuration error, flow {value:#x}')
             if not value & 1:
-                return value & ~3, bool(i)
+                return value & 0xfffffffc, bool(i)
+            # JAM repeats 7 at startup. Only post-block retries use the high field.
+            request = first or int(value >> 32 == 0)
             if time.monotonic() >= deadline:
                 break
         raise TimeoutError(f'configuration busy, last flow {value:#x}')
@@ -143,12 +146,15 @@ class Loader:
             extra = 0
         self.cable.write(bytes([0x4b, 2, 3 | (extra << 7)]) + IDLE7)
 
-    def transfer(self, image):
+    def transfer(self, image, mhz=1):
         offset, _ = self.flow(7)
         if offset:
             raise ValueError(f'unexpected initial offset {offset:#x}')
         size, stalled = 4096, 0
-        deadline = time.monotonic() + 120
+        # Match the C loader. Even one pass over 16 MiB takes 134 s at 1 MHz.
+        bits_per_ms = mhz * 1000
+        wire_ms = (len(image) * 8 + bits_per_ms - 1) // bits_per_ms
+        deadline = time.monotonic() + max(120, 3 * wire_ms / 1000)
         while offset < len(image):
             end = min(offset + size, len(image))
             self.block(image[offset:end], image[end] & 1 if end < len(image) else 0)
@@ -178,10 +184,10 @@ def boot(cable, image, *, mhz=1):
         loader.request()
         # Keep discovery, command 5 and the chain rescan at 1 MHz.
         if mhz == 1:
-            return loader.transfer(image)
+            return loader.transfer(image, mhz)
         # FTDI MPSSE TCK = 60 MHz / (2 * (divisor + 1)).
         cable.write(b'\x86\x01\x00')
         try:
-            return loader.transfer(image)
+            return loader.transfer(image, mhz)
         finally:
             cable.write(b'\x86\x1d\x00')

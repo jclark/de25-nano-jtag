@@ -7,11 +7,12 @@ import sys
 import tempfile
 
 from .cable import SimCable
+from .peer import MODES
 
 
 class Model:
-    def __init__(self, image=b'', mode='dual', trace=None):
-        self.cable = SimCable(image, mode, trace)
+    def __init__(self, image=b'', mode='dual', trace=None, **options):
+        self.cable = SimCable(image, mode, trace, **options)
         self.writes = []
         self.controls = []
         self.opened = self.closed = False
@@ -87,9 +88,13 @@ def main():
     parser.add_argument('command', choices=('scan', 'status', 'boot'))
     parser.add_argument('image', type=Path, nargs='?')
     parser.add_argument('--mhz', type=int, choices=(1, 15), default=1)
-    parser.add_argument('--mode', default='dual',
-                        choices=('dual', 'single', 'static', 'short', 'once', 'busy', 'error'))
+    parser.add_argument('--mode', default='dual', choices=MODES)
+    parser.add_argument('--pair-ack', action='store_true', help='return raw 3 for the initial pair')
+    parser.add_argument('--request-poll', type=int, default=1, help='command 5 reply poll (1-based)')
+    parser.add_argument('--status-gap', type=int, default=0, help='empty polls before status word 4')
     args = parser.parse_intermixed_args()
+    if args.request_poll < 1 or args.status_gap < 0:
+        parser.error('invalid simulator poll count')
     if (args.command == 'boot') != bool(args.image):
         parser.error('only boot takes an image')
     data = None
@@ -106,7 +111,8 @@ def main():
             if result.returncode:
                 sys.exit(result.stderr.strip())
             image = rbf.read_bytes()
-    model = Model(image, args.mode)
+    model = Model(image, args.mode, pair_ack=args.pair_ack,
+                  request_poll=args.request_poll, status_gap=args.status_gap)
     extra = ['--mhz', args.mhz, args.image] if args.image else []
     result = run(model, args.command, *extra, input_data=data)
     print(result.stdout, end='')

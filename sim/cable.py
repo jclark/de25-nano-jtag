@@ -3,8 +3,8 @@ from .peer import Chip
 
 
 class SimCable:
-    def __init__(self, image, mode='dual', trace=None):
-        self.chip = Chip(image, mode, trace)
+    def __init__(self, image, mode='dual', trace=None, **options):
+        self.chip = Chip(image, mode, trace, **options)
         self.pending = bytearray()
 
     def control(self, request, value):

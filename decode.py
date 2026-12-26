@@ -148,7 +148,7 @@ def verify_transfer(rows, image):
             if rx & 2:
                 raise ValueError(f'flow error {rx:#x}')
             if not rx & 1:
-                accepted = (rx & ((1 << 37)-1)) & ~3
+                accepted = rx & 0xfffffffc
                 if not offset <= accepted <= limit:
                     raise ValueError(f'inconsistent flow offset {accepted:#x}')
                 offset = limit = accepted

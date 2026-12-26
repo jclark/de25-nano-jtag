@@ -4,7 +4,7 @@ import struct
 import unittest
 from unittest.mock import Mock, patch
 
-from hps_boot import Loader, boot, check_image, FPGA
+from hps_boot import Loader, boot, check_image, ARM, FPGA
 from sim.cable import SimCable
 from decode import scans, verify_transfer
 
@@ -43,6 +43,31 @@ class BootTests(unittest.TestCase):
                 self.assertEqual(writes[fast-1], QUERY + FINISH)
                 self.assertEqual(writes[-2:], [b'\x86\x1d\x00', b'\x80\x6a\x9b'])
 
+    def test_transfer_deadline(self, sleep):
+        large = bytearray(16 * 1024 * 1024)
+        large[:len(IMAGE)] = IMAGE
+        struct.pack_into('<I', large, 8192 + 8, len(large) - 8192)
+
+        # Advance the clock during the last block only, before its flow query.
+        block = Loader.block
+
+        def timed_block(loader, payload, extra):
+            block(loader, payload, extra)
+            if loader.cable.chip.offset == len(image):
+                clock.return_value = elapsed
+
+        for image, mhz, limit in [(IMAGE, 1, 120), (large, 15, 120), (large, 1, 402.654)]:
+            for elapsed in (limit - .001, limit):
+                with self.subTest(size=len(image), mhz=mhz, elapsed=elapsed), \
+                     patch('hps_boot.time.monotonic', return_value=0) as clock, \
+                     patch.object(Loader, 'block', timed_block):
+                    cable = SimCable(image)
+                    if elapsed < limit:
+                        boot(cable, image, mhz=mhz)
+                    else:
+                        with self.assertRaisesRegex(TimeoutError, 'transfer stalled'):
+                            boot(cable, image, mhz=mhz)
+
     def test_decode_generated_mpsse(self, sleep):
         tx, rx = bytearray(), bytearray()
 
@@ -56,11 +81,15 @@ class BootTests(unittest.TestCase):
                 rx.extend(data)
                 return data
 
-        boot(Recorder(IMAGE, 'short'), IMAGE)
-        rows = list(scans(tx, rx))
-        self.assertEqual(verify_transfer(rows, IMAGE), 5)
-        with self.assertRaisesRegex(ValueError, 'mismatch'):
-            verify_transfer(rows, b'X' + IMAGE[1:])
+        for mode, blocks in [('short', 5), ('high', 6)]:
+            with self.subTest(mode=mode):
+                tx.clear()
+                rx.clear()
+                boot(Recorder(IMAGE, mode), IMAGE)
+                rows = list(scans(tx, rx))
+                self.assertEqual(verify_transfer(rows, IMAGE), blocks)
+                with self.assertRaisesRegex(ValueError, 'mismatch'):
+                    verify_transfer(rows, b'X' + IMAGE[1:])
 
     def test_layout(self, sleep):
         check_image(IMAGE)
@@ -92,6 +121,41 @@ class BootTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '0x1002'):
             boot(cable, IMAGE)
         self.assertEqual(cable.chip.offset, 4096)
+
+    def test_program_framing(self, sleep):
+        # Shrink from 8 to 4 bytes. The old byte at index 4 is odd,
+        # the next image byte after the short block is even.
+        image = bytes.fromhex('00 01 02 03 05 06 07 08 09 0a 0b 0c 0e 0f 10 11')
+        for policy, bits in [('lookahead', (1, 0, 0)), ('zero', (0, 0, 0)),
+                             ('retained', (0, 1, 1))]:
+            for mode, ids in [('single', [FPGA]), ('static', [ARM, FPGA])]:
+                with self.subTest(policy=policy, mode=mode):
+                    def start():
+                        cable = SimCable(image, mode, trailing=policy)
+                        cable.chip.clock(0, 0)  # Reset to Idle
+                        loader = Loader(cable, ids)
+                        loader.block(image[:8], bits[0])
+                        return loader
+
+                    loader = start()
+                    loader.block(image[8:12], bits[1])
+                    loader.block(image[12:], bits[2])
+                    self.assertEqual(loader.cable.chip.offset, len(image))
+                    with self.assertRaisesRegex(ValueError, 'framing'):
+                        start().block(image[8:12], bits[1] ^ 1)
+                    with self.assertRaisesRegex(ValueError, 'RBF mismatch'):
+                        start().block(image[8:11] + b'X', bits[1])
+                    with self.assertRaisesRegex(ValueError, 'framing'):
+                        loader = start()
+                        loader.cable.chip.count -= 1
+                        loader.cable.chip.program()
+
+    def test_initial_pair(self, sleep):
+        for ack in (False, True):
+            chip = SimCable(IMAGE, pair_ack=ack).chip
+            chip.mailbox(0x300000000)
+            chip.mailbox(0x200000000)
+            self.assertEqual(list(chip.queue), [3] if ack else [])
 
     def test_command_5_delayed_response(self, sleep):
         for poll, previous in ((770, 2), (2110, 0)):  # Quartus and standalone
@@ -138,13 +202,14 @@ class BootTests(unittest.TestCase):
             loader.command([0x200000004])
 
     def test_invalid_offsets(self, sleep):
-        for sequence in ([4], [0, 4100], [0, 4096, 0], [0]*9):
-            with self.subTest(sequence=sequence):
-                loader = Loader(Mock(), [FPGA])
-                loader.block = Mock()
-                loader.flow = Mock(side_effect=[(n, False) for n in sequence])
-                with self.assertRaises((TimeoutError, ValueError)):
-                    loader.transfer(IMAGE)
+        loader = Loader(Mock(), [FPGA])
+        loader.scans = Mock(return_value=[(1 << 32) | 4])
+        with self.assertRaisesRegex(ValueError, 'initial offset 0x4'):
+            loader.transfer(IMAGE)
+        for mode, error in [('stall', TimeoutError), ('ahead', ValueError), ('backward', ValueError)]:
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(error, 'stalled|outside'):
+                    boot(SimCable(IMAGE, mode), IMAGE)
 
     def test_rejected_request(self, sleep):
         loader = Loader(Mock(), [FPGA])

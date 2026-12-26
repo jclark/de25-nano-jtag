@@ -118,7 +118,7 @@ class NativeTests(unittest.TestCase):
             self.assertFalse(model.opened)
 
     def test_compare_boot_with_python(self):
-        for mode in ('single', 'static', 'dual', 'short', 'busy', 'once', 'error'):
+        for mode in ('single', 'static', 'dual', 'short', 'busy', 'once', 'error', 'high'):
             with self.subTest(mode=mode):
                 token = 0xbadcafe1
                 reference = Model(IMAGE, mode)
@@ -141,6 +141,16 @@ class NativeTests(unittest.TestCase):
 
     def test_phase_one_completion(self):
         # First native load reached SPL with CONFIG still set and INIT_DONE clear.
+        native = Model(IMAGE, 'phase1', status_gap=130)
+        out = self.invoke(native, 'boot', self.file)
+        self.assertIn('00006000 10000000 001A0300 C0000089 00000001 00000000 0000000F', out)
+        self.assertEqual(native.cable.chip.status_queries, 1)
+        reference = Model(IMAGE, 'phase1', status_gap=130)
+        self.assertEqual(boot(reference.cable, IMAGE),
+                         [0x6000, 0x10000000, 0x1a0300, 0xc0000089, 1, 0, 15])
+        self.assertEqual(reference.cable.chip.status_queries, 1)
+
+    def test_phase_one_flags(self):
         def responding_model(state, pins, flags):
             model = Model(IMAGE)
             reply = model.cable.chip.response
@@ -154,7 +164,6 @@ class NativeTests(unittest.TestCase):
             return model
 
         for state, pins, flags, ok in [
-            (0x10000000, 0xc0000089, 1, True),
             (0, 0xc0000089, 0x11, True),
             (0x10000000, 0xc0000089, 0, False),
             (0, 0x40000089, 1, False),
@@ -213,23 +222,20 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(model.attempts, 3)
 
     def test_non_page_aligned_resume(self):
-        model = Model(IMAGE)
-        chip = model.cable.chip
-        clock = chip.clock
-        offsets = []
-
-        def short_accept(tms, tdi):
-            updating = chip.ir == 2 and chip.state == 'updateDR'
-            if updating:
-                offsets.append(chip.offset)
-            bit = clock(tms, tdi)
-            if updating and len(offsets) == 1:
-                chip.offset = 0x840
-            return bit
-
-        chip.clock = short_accept
-        self.invoke(model, 'boot', self.file)
-        self.assertEqual(offsets[1], 0x840)
+        for native in (True, False):
+            with self.subTest(native=native):
+                log = []
+                model = Model(IMAGE, 'high', lambda *a: log.append(a))
+                if native:
+                    self.invoke(model, 'boot', self.file)
+                else:
+                    boot(model.cable, IMAGE)
+                blocks = [row[1:3] for row in log if row[0] == 'program']
+                self.assertEqual(blocks[:2], [(0, 4096), (0x840, 4096)])
+                self.assertEqual(model.cable.chip.offset, len(IMAGE))
+                # Two busy replies (high field 31 then 0) before each ready.
+                requests = [row[1] for row in log if row[0] == 'flow request']
+                self.assertEqual(requests, [7, 7, 7, 0, 0, 1] + [0] * (len(blocks) - 1))
 
     def test_invalid_rbf_fields(self):
         for pos, value in [(0x408, 0), (0x408, 4097), (0x408, 0xfffff000),
@@ -279,11 +285,29 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(sum(row[0].startswith('IR ') and ' 202 ' in row[0]
                              for row in log), 4)
 
+    def test_arm_removed_during_polling(self):
+        for native in (True, False):
+            with self.subTest(native=native):
+                log = []
+                model = Model(IMAGE, 'drop', lambda *a: log.append(a),
+                              pair_ack=True, request_poll=2232, status_gap=130)
+                if native:
+                    self.invoke(model, 'boot', self.file)
+                else:
+                    boot(model.cable, IMAGE)
+                chip = model.cable.chip
+                self.assertIn(('Arm removed', 0x202, 1), log)
+                self.assertEqual(chip.request_polls, 2232)
+                self.assertEqual(chip.status_queries, 1)
+                self.assertEqual(chip.offset, len(IMAGE))
+                # One RESPONSE selection per command, even across batch boundaries.
+                self.assertEqual([row[0].split()[1] for row in log
+                                  if row[0].startswith('IR ') and ' 202 ' in row[0]],
+                                 ['14', '14', '14', '10'])
+
     def test_rejected_request(self):
-        model = Model(IMAGE)
+        model = Model(IMAGE, 'rejected')
         chip = model.cable.chip
-        reply = chip.response
-        chip.response = lambda words: reply([1] if chip.requested else words)
         self.invoke(model, 'boot', '--mhz', 15, self.file, error='rejected')
         self.assertNotIn(FAST, model.writes)
         self.assertEqual(chip.offset, 0)
@@ -324,20 +348,14 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(model.cable.chip.offset, 0)
 
     def test_wrong_offset_and_stalls(self):
-        for value, error in [(0, 'stalled'), (4100, 'outside')]:
-            model = Model(IMAGE)
-            chip = model.cable.chip
-            clock = chip.clock
-
-            def change_offset(tms, tdi):
-                updating = chip.ir == 2 and chip.state == "updateDR"
-                bit = clock(tms, tdi)
-                if updating:
-                    chip.offset = value
-                return bit
-
-            chip.clock = change_offset
-            self.invoke(model, 'boot', self.file, error=error)
+        for mode, error, blocks in [('stall', 'stalled', 8), ('ahead', 'outside', 1),
+                                    ('backward', 'outside', 2)]:
+            with self.subTest(mode=mode):
+                log = []
+                model = Model(IMAGE, mode, lambda *a: log.append(a))
+                self.invoke(model, 'boot', self.file, error=error)
+                self.assertEqual(sum(row[0] == 'program' for row in log), blocks)
+                self.assertEqual(model.cable.chip.status_queries, 0)
 
 
 if __name__ == '__main__':

@@ -99,7 +99,7 @@ class Chip:
         if word >> 32 == 2:
             hdr, *args = self.command
             self.command.clear()
-            self.log("command", *(f"{v:08x}" for v in [hdr] + args))
+            self.log("command", *(f"{v:08x}" for v in [hdr, *args]))
             if hdr == 0 and args == [0]:
                 if self.pair_ack:
                     self.response([0])
@@ -229,9 +229,8 @@ class Chip:
             self.idles = 0
         elif state == "updateDR":
             if self.ir != 0x202:
-                self.log(
-                    f"DR {self.count} {int.from_bytes(self.raw[:8], 'little'):09x} idle={self.idles}"
-                )
+                value = int.from_bytes(self.raw[:8], "little")
+                self.log(f"DR {self.count} {value:09x} idle={self.idles}")
             if self.ir == 2:
                 self.program()
             elif self.ir == 0x208:

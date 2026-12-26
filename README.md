@@ -37,7 +37,8 @@ The executable is `build/de25-nano-jtag`.
 There's also an earlier [Python version](python/de25-nano-jtag.py)
 which handles only HPS-first RBF files.
 
-The tests (`make check`) need `python3` and `python3-serial`, but don't need a board.
+To run the tests, install [uv](https://docs.astral.sh/uv/) and do `make check`.
+This runs Ruff, ty and pytest. You don't need a board.
 
 ## Boot images
 

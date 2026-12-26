@@ -8,17 +8,17 @@ class SimCable:
         self.chip = Chip(image, mode, trace, **options)
         self.pending = bytearray()
 
-    def control(self, request, value):
+    def control(self, request: int, value: int) -> None:
         pass
 
-    def read(self, count):
+    def read(self, count: int) -> bytes:
         if len(self.pending) != count:
             raise ValueError(f"expected {count} bytes, simulated {len(self.pending)}")
         data = bytes(self.pending)
         self.pending.clear()
         return data
 
-    def write(self, data):
+    def write(self, data: bytes) -> None:
         i = 0
         clock = self.chip.clock
         while i < len(data):

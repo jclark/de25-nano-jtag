@@ -18,11 +18,12 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from typing import BinaryIO
 
 import serial
 
 
-def identify(serial_number):
+def identify(serial_number: str) -> tuple[int, int, str]:
     devices = Path("/sys/bus/usb/devices")
     matches = [
         p
@@ -45,7 +46,7 @@ def identify(serial_number):
     )
 
 
-def private_directory():
+def private_directory() -> Path:
     base = Path("/var/tmp/de25-nano-jtag")
     base.mkdir(mode=0o700, exist_ok=True)
     info = base.lstat()
@@ -54,7 +55,7 @@ def private_directory():
     return Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=base))
 
 
-def check_capture(dest, preflight=False):
+def check_capture(dest: Path, preflight: bool = False) -> None:
     """Check classic pcap from tcpdump on this host, including usbmon lengths."""
     _, bus, dev, _ = (dest / "board.txt").read_text().split()
     address = int(bus), int(dev)
@@ -111,7 +112,9 @@ def check_capture(dest, preflight=False):
         raise ValueError("no two-way channel A traffic")
 
 
-def console(port, log, capture, stop_autoboot):
+def console(
+    port: serial.Serial, log: BinaryIO, capture: subprocess.Popen[bytes], stop_autoboot: bool
+) -> None:
     tail = b""
     countdown = b"Hit any key to stop autoboot:"
     while capture.poll() is None:
@@ -134,7 +137,7 @@ def console(port, log, capture, stop_autoboot):
         raise RuntimeError(f"tcpdump exited with status {capture.returncode}")
 
 
-def record(number, stop_autoboot, preflight=False):
+def record(number: str, stop_autoboot: bool, preflight: bool = False) -> None:
     if os.getuid() == 0:
         raise ValueError("run as your regular user")
     bus, dev, tty = identify(number)

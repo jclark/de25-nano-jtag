@@ -18,7 +18,9 @@ OBJECTS = $(CORE) $(OBJDIR)/usb.o $(OBJDIR)/fake_usb.o
 PROGRAM = $(BUILD)/de25-nano-jtag
 OFFLINE = $(BUILD)/offline
 
-.PHONY: all check clean
+UV = uv run --directory python --locked
+
+.PHONY: all check test typecheck lint format clean
 all: $(PROGRAM)
 $(PROGRAM): $(CORE) $(OBJDIR)/usb.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(USB_LIBS) $(LDLIBS)
@@ -31,8 +33,15 @@ $(OBJDIR)/fake_usb.o: tests/fake_usb.c | $(OBJDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
 $(OBJDIR):
 	mkdir -p $@
-check: $(PROGRAM) $(OFFLINE)
-	cd python && DE25_OFFLINE=$(abspath $(OFFLINE)) python3 -m unittest discover -s tests -v
+lint:
+	$(UV) ruff check
+format:
+	$(UV) ruff format
+typecheck:
+	$(UV) ty check
+test: $(PROGRAM) $(OFFLINE)
+	DE25_OFFLINE=$(abspath $(OFFLINE)) $(UV) pytest
+check: lint typecheck test
 clean:
 	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) $(PROGRAM) $(OFFLINE)
 -include $(OBJECTS:.o=.d)

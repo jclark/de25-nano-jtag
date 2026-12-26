@@ -3,14 +3,18 @@
 
 import argparse
 import struct
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from capture import check_capture
 from de25_jtag import packet_data
 from hps_boot import PREFIX, check_image
 
+Scan = tuple[str, int, int, int | None, int]
+Buffer = bytes | bytearray
 
-def streams(path):
+
+def streams(path: Path) -> tuple[bytearray, bytearray]:
     """Use completed URBs only. Concatenate across USB and FTDI packet boundaries."""
     sent, received = bytearray(), bytearray()
     pending = {}
@@ -43,7 +47,7 @@ def streams(path):
     return sent, received
 
 
-def clocks(tx, rx):
+def clocks(tx: Buffer, rx: Buffer) -> Iterator[tuple[int, int, int | None]]:
     """Yield TMS, TDI, TDO for the MPSSE commands observed so far."""
     i = j = 0
     while i < len(tx):
@@ -100,7 +104,7 @@ for reg in ("DR", "IR"):
     )
 
 
-def scans(tx, rx):
+def scans(tx: Buffer, rx: Buffer) -> Iterator[Scan]:
     state = "reset"
     count = idle = 0
     for tms, tdi, tdo in clocks(tx, rx):
@@ -129,11 +133,11 @@ def scans(tx, rx):
             idle = 0
 
 
-def verify_transfer(rows, image):
+def verify_transfer(rows: Iterable[Scan], image: bytes) -> int:
     """Match every transmitted block, including any retransmitted suffix."""
     op = None
     offset = limit = blocks = 0
-    for reg, n, tx, rx, idle in rows:
+    for reg, n, tx, rx, _ in rows:
         if reg == "IR":
             op = tx & 1023 if n in (10, 14) else None
             bypass = int(n == 14)
@@ -160,7 +164,7 @@ def verify_transfer(rows, image):
     return blocks
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--image", type=Path, help="verify RBF blocks and accepted offsets")

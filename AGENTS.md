@@ -48,10 +48,12 @@ the owner's explicit request.
   Keep large files out of `/tmp` and generated artifacts out of Git.
 
 Run `make check` after code changes. It builds both C executables and
-runs the offline tests.
+uses uv to run Ruff, ty and pytest with the dependencies locked in
+`python/uv.lock`. Run them separately with `make lint`, `make typecheck`
+and `make test`. Use `make format` to format the Python code.
 
 For a protocol change, test the outgoing scans as well as the result.
-Use `cd python && python3 -m sim.native` for simulated C operations
+Use `uv run --directory python -m sim.native` for simulated C operations
 (paths are relative to `python/`), `python/de25-nano-jtag.py boot --simulate`
 for Python and `python/sim/isolated` for
 Quartus simulation. See [replay instructions](EVIDENCE.md#native-driver-replay)

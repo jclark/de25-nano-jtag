@@ -6,9 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from test_boot import IMAGE
+
 from hps_boot import boot
 from sim.native import Model, run
-from test_boot import IMAGE
 
 DISABLE = bytes.fromhex("80 6a 9b")
 SLOW = bytes.fromhex("86 1d 00")
@@ -80,7 +81,7 @@ class NativeTests(unittest.TestCase):
         for short in [True, False]:
 
             class Broken(Model):
-                def packet(self):
+                def packet(self, short=short):
                     p = super().packet()
                     if len(p) == 20:
                         return b"X" if short else p[:-1] + b"X"
@@ -111,7 +112,7 @@ class NativeTests(unittest.TestCase):
             if error == "timeout":
                 chip.response = lambda words: None
             else:
-                chip.response = lambda words: reply([words[0], words[1] ^ 1])
+                chip.response = lambda words, reply=reply: reply([words[0], words[1] ^ 1])
             self.invoke(model, "status", error=error)
             self.assertFalse(chip.requested)
 
@@ -250,7 +251,7 @@ class NativeTests(unittest.TestCase):
         for native in (True, False):
             with self.subTest(native=native):
                 log = []
-                model = Model(IMAGE, "high", lambda *a: log.append(a))
+                model = Model(IMAGE, "high", lambda *a, log=log: log.append(a))
                 if native:
                     self.invoke(model, "boot", self.file)
                 else:
@@ -283,7 +284,7 @@ class NativeTests(unittest.TestCase):
         for mode in ["single", "static", "dual", "short", "busy", "once"]:
             with self.subTest(mode=mode):
                 log = []
-                model = Model(IMAGE, mode, lambda *a: log.append(a))
+                model = Model(IMAGE, mode, lambda *a, log=log: log.append(a))
                 out = self.invoke(model, "boot", "--mhz", 15, self.file)
                 self.assertIn(STATUS, out)
                 self.assertEqual(model.cable.chip.offset, len(IMAGE))
@@ -300,7 +301,7 @@ class NativeTests(unittest.TestCase):
 
     def test_late_configuration_reply(self):
         log = []
-        model = Model(IMAGE, trace=lambda *a: log.append(a))
+        model = Model(IMAGE, trace=lambda *a, log=log: log.append(a))
         chip = model.cable.chip
         reply = chip.response
 
@@ -322,7 +323,7 @@ class NativeTests(unittest.TestCase):
                 model = Model(
                     IMAGE,
                     "drop",
-                    lambda *a: log.append(a),
+                    lambda *a, log=log: log.append(a),
                     pair_ack=True,
                     request_poll=2232,
                     status_gap=130,
@@ -371,6 +372,7 @@ class NativeTests(unittest.TestCase):
         result = run(model, "boot", "--mhz", 15, self.file, fault="short")
         self.assertIn("short USB write", result.stderr)
         self.assertEqual(result.returncode, 1)
+        assert model.partial is not None
         writes, controls = model.partial
         self.assertEqual(model.controls[controls:], model.controls[:controls])
         self.assertEqual(
@@ -398,7 +400,7 @@ class NativeTests(unittest.TestCase):
         ]:
             with self.subTest(mode=mode):
                 log = []
-                model = Model(IMAGE, mode, lambda *a: log.append(a))
+                model = Model(IMAGE, mode, lambda *a, log=log: log.append(a))
                 self.invoke(model, "boot", self.file, error=error)
                 self.assertEqual(sum(row[0] == "program" for row in log), blocks)
                 self.assertEqual(model.cable.chip.status_queries, 0)

@@ -30,7 +30,7 @@ IMAGE = fixture()
 class BootTests(unittest.TestCase):
     def test_transfer_clock(self, sleep):
         with self.assertRaisesRegex(ValueError, "clock"):
-            boot(None, IMAGE, mhz=2)
+            boot(Mock(), IMAGE, mhz=2)
         for mode in ("dual", "error"):
             with self.subTest(mode=mode):
                 cable = SimCable(IMAGE, mode)
@@ -83,8 +83,8 @@ class BootTests(unittest.TestCase):
                 tx.extend(data)
                 super().write(data)
 
-            def read(self, n):
-                data = super().read(n)
+            def read(self, count):
+                data = super().read(count)
                 rx.extend(data)
                 return data
 
@@ -109,13 +109,13 @@ class BootTests(unittest.TestCase):
             b"JIC\0" + bytes(6000),
         ):
             with self.assertRaises(ValueError):
-                boot(None, image)
+                boot(Mock(), image)
 
     def test_chain_and_flow(self, sleep):
         for mode in ("single", "static", "dual", "once", "busy", "short"):
             with self.subTest(mode=mode):
                 log = []
-                cable = SimCable(IMAGE, mode, lambda *a: log.append(a))
+                cable = SimCable(IMAGE, mode, lambda *a, log=log: log.append(a))
                 result = boot(cable, IMAGE)
                 self.assertEqual(result, [0x6000, 0, 0x1A0300, 0xC0000089, 3, 0, 15])
                 self.assertEqual(cable.chip.offset, len(IMAGE))
@@ -147,7 +147,7 @@ class BootTests(unittest.TestCase):
             for mode, ids in [("single", [FPGA]), ("static", [ARM, FPGA])]:
                 with self.subTest(policy=policy, mode=mode):
 
-                    def start():
+                    def start(mode=mode, policy=policy, ids=ids, bits=bits):
                         cable = SimCable(image, mode, trailing=policy)
                         cable.chip.clock(0, 0)  # Reset to Idle
                         loader = Loader(cable, ids)
@@ -180,7 +180,7 @@ class BootTests(unittest.TestCase):
                 loader = Loader(Mock(), [FPGA])
                 replies = [0] * (poll - 2) + [previous, 3] + [62] * (-poll % 128)
                 batches = [replies[i : i + 128] for i in range(0, len(replies), 128)]
-                loader.scans = Mock(side_effect=[[]] + batches)
+                loader.scans = Mock(side_effect=[[], *batches])
                 self.assertEqual(loader.command([0x200000005]), [0])
                 self.assertEqual(
                     [c.kwargs["select"] for c in loader.scans.call_args_list[1:]],
@@ -239,7 +239,7 @@ class BootTests(unittest.TestCase):
         loader.command = Mock(return_value=[0x6000, 0, 0x1A0300, 0xC0000089, 1, 0, 15])
         self.assertEqual(loader.transfer(image)[4], 1)
         self.assertEqual(loader.block.call_count, len(sizes))
-        for call, start, size in zip(loader.block.call_args_list, offsets, sizes):
+        for call, start, size in zip(loader.block.call_args_list, offsets[:-1], sizes, strict=True):
             self.assertEqual(call.args[0], image[start : start + size])
 
     def test_timeouts(self, sleep):
@@ -262,17 +262,18 @@ class BootTests(unittest.TestCase):
             ("ahead", ValueError),
             ("backward", ValueError),
         ]:
-            with self.subTest(mode=mode):
-                with self.assertRaisesRegex(error, "stalled|outside"):
-                    boot(SimCable(IMAGE, mode), IMAGE)
+            with self.subTest(mode=mode), self.assertRaisesRegex(error, "stalled|outside"):
+                boot(SimCable(IMAGE, mode), IMAGE)
 
     def test_rejected_request(self, sleep):
         loader = Loader(Mock(), [FPGA])
         loader.scans = Mock()
         loader.command = Mock(side_effect=[None, [0xF0001000, 0], [1]])
-        with patch("hps_boot.os.urandom", return_value=bytes(4)):
-            with self.assertRaisesRegex(ValueError, "rejected"):
-                loader.request()
+        with (
+            patch("hps_boot.os.urandom", return_value=bytes(4)),
+            self.assertRaisesRegex(ValueError, "rejected"),
+        ):
+            loader.request()
         loader.cable.write.assert_not_called()
 
 

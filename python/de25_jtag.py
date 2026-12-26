@@ -1,10 +1,14 @@
 """DE25-Nano USB-Blaster III, channel A. IDCODE and CONFIG_STATUS."""
 
+from __future__ import annotations
+
 import ctypes as c
 import os
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Protocol
 
 VID_PID = b"\xfb\x09\x26\x60"
 FPGA = 0x4362C0DD
@@ -22,7 +26,7 @@ QUERY = (
 FINISH = bytes.fromhex("4b 05 bf 4b 00 00 87")
 
 
-def decode_ids(reply):
+def decode_ids(reply: bytes) -> list[int]:
     """Decode the two TMS replies and 128 Shift-DR bits in cable order."""
     if len(reply) != 18:
         raise ValueError(f"expected 18 scan bytes, got {len(reply)}")
@@ -34,7 +38,7 @@ def decode_ids(reply):
     raise ValueError(f"unexpected ID codes or chain delay: {data.hex(' ')}")
 
 
-def packet_data(buf):
+def packet_data(buf: bytes) -> bytes:
     """The high-speed FT4232H prepends status to each 512-byte IN packet."""
     result = bytearray()
     for pos in range(0, len(buf), 512):
@@ -45,7 +49,7 @@ def packet_data(buf):
     return bytes(result)
 
 
-def device(serial):
+def device(serial: str | None) -> tuple[str, str]:
     matches = []
     for p in Path("/sys/bus/usb/devices").glob("*-*"):
         if (
@@ -66,21 +70,29 @@ def device(serial):
     return name, f"/dev/bus/usb/{bus:03}/{addr:03}"
 
 
+class CableIO(Protocol):
+    """Operations shared by the USB cable and the simulator."""
+
+    def control(self, request: int, value: int, /) -> None: ...
+    def write(self, data: bytes, /) -> None: ...
+    def read(self, size: int, /) -> bytes: ...
+
+
 class Cable:
     """Synchronous libusb transfers with timeouts. Only interface 0 is claimed."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lib = c.CDLL("libusb-1.0.so.0")
         self.lib.libusb_error_name.restype = c.c_char_p
         self.handle = c.c_void_p()
 
-    def check(self, result):
+    def check(self, result: int) -> int:
         if result < 0:
             raise OSError(self.lib.libusb_error_name(result).decode())
         return result
 
     @contextmanager
-    def claim(self, serial):
+    def claim(self, serial: str | None) -> Generator[str, None, None]:
         name, path = device(serial)
         with open(path, "r+b", buffering=0) as file:
             if os.pread(file.fileno(), 18, 0)[8:12] != VID_PID or device(name) != (name, path):
@@ -104,12 +116,12 @@ class Cable:
             finally:
                 self.lib.libusb_exit(ctx)
 
-    def control(self, request, value):
+    def control(self, request: int, value: int) -> None:
         self.check(
             self.lib.libusb_control_transfer(self.handle, 0x40, request, value, 1, None, 0, 1000)
         )
 
-    def transfer(self, endpoint, buf, timeout=1000):
+    def transfer(self, endpoint: int, buf: bytes | c.Array[c.c_char], timeout: int = 1000) -> int:
         actual = c.c_int()
         self.check(
             self.lib.libusb_bulk_transfer(
@@ -118,11 +130,11 @@ class Cable:
         )
         return actual.value
 
-    def write(self, data):
+    def write(self, data: bytes) -> None:
         if self.transfer(0x02, data) != len(data):
             raise OSError("short USB write")
 
-    def read(self, size):
+    def read(self, size: int) -> bytes:
         deadline = time.monotonic() + 2
         data = bytearray()
         buf = c.create_string_buffer(512)
@@ -138,7 +150,7 @@ class Cable:
 
 
 @contextmanager
-def connected(cable):
+def connected(cable: CableIO) -> Generator[list[int], None, None]:
     # Channel A SIO reset, purge TX/RX, latency 2 ms, reset bit mode,
     # then enable MPSSE. No USB device reset or kernel driver detach.
     for request, value in [(0, 0), (0, 2), (0, 1), (9, 2), (11, 0), (11, 0x200)]:
@@ -155,7 +167,7 @@ def connected(cable):
         cable.write(bytes.fromhex("80 6a 9b"))  # disable JTAG as Quartus does
 
 
-def scan(cable):
+def scan(cable: CableIO) -> list[int]:
     with connected(cable) as ids:
         return ids
 
@@ -168,7 +180,7 @@ COMMAND = 0x201
 RESPONSE = 0x202
 
 
-def instruction(op):
+def instruction(op: int) -> bytes:
     if op not in (COMMAND, RESPONSE):
         raise ValueError("unsupported instruction")
     # Select-DR, Select-IR, Capture-IR, Shift-IR. Clock the final one
@@ -181,7 +193,7 @@ def instruction(op):
     )
 
 
-def data_scan(value):
+def data_scan(value: int) -> bytes:
     raw = (value << 4).to_bytes(5, "little")
     return (
         bytes.fromhex("4b 02 01 39 03 00")
@@ -191,7 +203,7 @@ def data_scan(value):
     )
 
 
-def exchange(cable, op, words):
+def exchange(cable: CableIO, op: int, words: list[int]) -> list[int]:
     """Batch 39-bit scans. Return the 34 FPGA bits for each scan."""
     request = instruction(op)
     for i, word in enumerate(words):
@@ -211,7 +223,7 @@ def exchange(cable, op, words):
     ]
 
 
-def query(cable, command):
+def query(cable: CableIO, command: list[int]) -> list[int]:
     samples = exchange(cable, COMMAND, [0, *command, 0, 0])
     words = []
     for _ in range(4):
@@ -227,7 +239,7 @@ def query(cable, command):
     )
 
 
-def status(cable):
+def status(cable: CableIO) -> list[int]:
     """Read CONFIG_STATUS on the observed ARM + FPGA chain."""
     with connected(cable) as ids:
         if ids != [ARM, FPGA]:

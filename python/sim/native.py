@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 class Model:
     def __init__(self, image=b"", mode="dual", trace=None, **options):
         self.cable = SimCable(image, mode, trace, **options)
-        self.writes = []
-        self.controls = []
+        self.writes: list[bytes] = []
+        self.partial: tuple[int, int] | None = None
+        self.controls: list[tuple[int, ...]] = []
         self.opened = self.closed = False
         self.packet_size = 510
         self.status_only = False
@@ -55,44 +56,45 @@ def run(model, *args, token=None, fault=None, input_data=None):
         os.fdopen(w, "wb") as writer,
         os.fdopen(rx, "rb") as reader,
         os.fdopen(tx, "wb") as replies,
-    ):
-        with subprocess.Popen(
+        subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             pass_fds=(w, rx),
             env=env,
-        ) as child:
-            writer.close()
-            reader.close()
-            try:
-                with child.stdin:
-                    if input_data is not None:
-                        child.stdin.write(input_data)
-                for line in requests:
-                    op, *fields = line.split()
-                    if op == b"open":
-                        model.opened = True
-                    elif op == b"control":
-                        model.controls.append(tuple(map(int, fields)))
-                    elif op == b"partial":
-                        model.partial = (len(model.writes), len(model.controls))
-                    elif op == b"write":
-                        model.write(requests.read(int(fields[0])))
-                    elif op == b"read":
-                        packet = model.packet()
-                        replies.write(len(packet).to_bytes(2, "little") + packet)
-                        replies.flush()
-                    elif op == b"close":
-                        model.closed = True
-                    else:
-                        raise ValueError(line)
-                out, err = child.communicate(timeout=5)
-            except BaseException:
-                child.kill()
-                child.communicate()
-                raise
+        ) as child,
+    ):
+        writer.close()
+        reader.close()
+        try:
+            assert child.stdin is not None
+            with child.stdin:
+                if input_data is not None:
+                    child.stdin.write(input_data)
+            for line in requests:
+                op, *fields = line.split()
+                if op == b"open":
+                    model.opened = True
+                elif op == b"control":
+                    model.controls.append(tuple(map(int, fields)))
+                elif op == b"partial":
+                    model.partial = (len(model.writes), len(model.controls))
+                elif op == b"write":
+                    model.write(requests.read(int(fields[0])))
+                elif op == b"read":
+                    packet = model.packet()
+                    replies.write(len(packet).to_bytes(2, "little") + packet)
+                    replies.flush()
+                elif op == b"close":
+                    model.closed = True
+                else:
+                    raise ValueError(line)
+            out, err = child.communicate(timeout=5)
+        except BaseException:
+            child.kill()
+            child.communicate()
+            raise
     return subprocess.CompletedProcess(cmd, child.returncode, out.decode(), err.decode())
 
 

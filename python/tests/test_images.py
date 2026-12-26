@@ -140,7 +140,7 @@ class ImageTests(unittest.TestCase):
             reply = chip.response
             statuses = []
 
-            def delayed(words):
+            def delayed(words, statuses=statuses, chip=chip, reply=reply):
                 if len(words) == 7:
                     statuses.append(chip.offset)
                     if len(statuses) == 1:
@@ -155,7 +155,7 @@ class ImageTests(unittest.TestCase):
     def test_only_fpga_first_repeats_status(self):
         for image, queries in [(PHASE_ONE, 1), (FULL, 2)]:
             log = []
-            model = Model(image, "init-wait", lambda *a: log.append(a), status_gap=130)
+            model = Model(image, "init-wait", lambda *a, log=log: log.append(a), status_gap=130)
             result = run(model, "boot", "-", input_data=image)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(model.cable.chip.status_queries, queries)

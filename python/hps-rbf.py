@@ -14,7 +14,7 @@ SLOT = 512 * 1024
 FLASH = 16 * 1024 * 1024
 
 
-def flash_data(data):
+def flash_data(data: bytes) -> bytes:
     if not data.startswith(b"JIC\0"):
         return data
     if len(data) < 12 or struct.unpack_from("<II", data, 4) != (0, 8):
@@ -39,12 +39,12 @@ def flash_data(data):
     return payload[12:].translate(reverse)
 
 
-def extract(data):
+def extract(data: bytes) -> bytes:
     raw = flash_data(data)
     if not 4 * SLOT < len(raw) <= FLASH:
         raise ValueError("wrong flash image length")
 
-    def length(offset, name):
+    def length(offset: int, name: bytes) -> int:
         if offset + 16 > len(raw):
             raise ValueError("missing section header")
         magic, size, kind = struct.unpack_from("<I4xI4s", raw, offset)

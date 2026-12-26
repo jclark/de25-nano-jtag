@@ -9,14 +9,14 @@ from de25_jtag import NAMES, Cable, scan, status
 from hps_boot import boot, check_image
 
 
-def show_status(words):
-    _, state, version, pins, flags, location, details = words
+def show_status(words: list[int]) -> None:
+    _, state, version, _, flags, _, _ = words
     print("CONFIG_STATUS", " ".join(f"{word:08X}" for word in words))
     print(f"State {'IDLE' if state == 0 else hex(state)}, version {version:08X}")
     print(f"CONF_DONE={flags & 1} INIT_DONE={flags >> 1 & 1} SEU_ERROR={flags >> 3 & 1}")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     target = argparse.ArgumentParser(add_help=False)

@@ -31,7 +31,7 @@ board.txt, tcpdump.log and console.log. The serial console was quiet during the 
 | 20261225-194023-rt58uuw_ | standalone 15 MHz boot after stalled restart | 3,690 | 18 blocks, SPL, U-Boot and Debian |
 
 All captures passed the length checks with zero kernel drops.
-Run `python3 python/decode.py DIRECTORY` to check and decode one offline. Output
+Run `uv run --project python python/decode.py DIRECTORY` to check and decode one offline. Output
 shows the whole chain. "in" is TDI, "out" is TDO, with bit 0 shifted first.
 For long scans the display is limited to the first 64 bits. Idle counts
 are extra clocks spent in Run-Test/Idle before the scan.
@@ -299,7 +299,7 @@ needed to send the image. The recorder used the separate HPS UART.
 * IR 002 used 8N + 65 clocks in the standalone run. Quartus used
   8N + 71, with six leading zero bits. Both worked. The standalone
   write-only shifts avoided reading back the entire payload. Run
-  `python3 python/decode.py DIRECTORY --image v0.5.hps.rbf` to verify each
+  `uv run --project python python/decode.py DIRECTORY --image v0.5.hps.rbf` to verify each
   block against the source at its accepted offset. Both runs finished
   at 0xd4000. The standalone run shifted 1,421,184 payload bytes with
   retransmissions for an 868,352-byte image. The USB capture contained
@@ -411,7 +411,7 @@ recordings in this document. To reproduce on the development PC, run
 
 ```sh
 make check
-PYTHONPATH=python python3 -m sim.replay_native /var/tmp/de25-nano-jtag v0.5.hps.rbf
+uv run --directory python -m sim.replay_native /var/tmp/de25-nano-jtag ../v0.5.hps.rbf
 ```
 
 The replay supplies the captured SYNC token through a test-only link
@@ -450,9 +450,9 @@ exercised the nonzero high field. Initial busy remains a simulator case.
 These examples use the offline C binary built by `make check`.
 
 ```sh
-PYTHONPATH=python python3 -m sim.native boot --mode drop --pair-ack --request-poll 2232 v0.5.hps.rbf
-PYTHONPATH=python python3 -m sim.native boot --mode high v0.5.hps.rbf
-PYTHONPATH=python python3 -m sim.native boot --mode phase1 --status-gap 130 v0.5.hps.rbf
+uv run --directory python -m sim.native boot --mode drop --pair-ack --request-poll 2232 ../v0.5.hps.rbf
+uv run --directory python -m sim.native boot --mode high ../v0.5.hps.rbf
+uv run --directory python -m sim.native boot --mode phase1 --status-gap 130 ../v0.5.hps.rbf
 ```
 
 * `drop` removes Arm on the first command 5 response poll. The original

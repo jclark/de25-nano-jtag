@@ -64,9 +64,9 @@ class ScanTests(unittest.TestCase):
         cable = j.Cable()
         packets = iter([b"\x32\x00", b"\x32\x60" + REPLY[:2], b"\x32\x60" + REPLY[2:]])
 
-        def feed(endpoint, buf, ms):
+        def feed(endpoint, buf, timeout=1000):
             self.assertEqual(endpoint, 0x81)
-            self.assertGreater(ms, 0)
+            self.assertGreater(timeout, 0)
             part = next(packets)
             buf[: len(part)] = part
             return len(part)

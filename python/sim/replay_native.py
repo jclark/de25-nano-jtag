@@ -53,7 +53,7 @@ def verify(path, token, args):
         detail = f"{len(expected):,} identical TMS/TDI/TDO cycles"
     else:
         pos = next(
-            (i for i, (a, b) in enumerate(zip(tx, model.sent)) if a != b),
+            (i for i, (a, b) in enumerate(zip(tx, model.sent, strict=False)) if a != b),
             min(len(tx), len(model.sent)),
         )
         raise ValueError(

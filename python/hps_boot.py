@@ -3,8 +3,20 @@
 import os
 import struct
 import time
+from typing import Generic, TypeVar
 
-from de25_jtag import ARM, COMMAND, FINISH, FPGA, IDLE7, QUERY, RESPONSE, connected, decode_ids
+from de25_jtag import (
+    ARM,
+    COMMAND,
+    FINISH,
+    FPGA,
+    IDLE7,
+    QUERY,
+    RESPONSE,
+    CableIO,
+    connected,
+    decode_ids,
+)
 
 FLOW, PROGRAM = 0x208, 0x002
 PREFIX = bytes.fromhex("ff ff ff ff 00 2a 7e a1")
@@ -13,7 +25,7 @@ IR = bytes.fromhex("4b 03 03")
 FLUSH = b"\x87"
 
 
-def check_image(image):
+def check_image(image: bytes | bytearray) -> None:
     """Require the CMF, HPIO, HPS layout produced by hps-rbf.py."""
     pos = 0
     for section in (b"CMF\0", b"HPIO", b"HPS\0"):
@@ -34,7 +46,7 @@ def check_image(image):
         raise ValueError("truncated HPS image or extra data")
 
 
-def shift(path, bits, value):
+def shift(path: bytes, bits: int, value: int) -> bytes:
     """Small scan from Idle to Idle. Shift the last bit while exiting."""
     n, rem = divmod(bits - 1, 8)
     raw = value.to_bytes(n + 1, "little")
@@ -44,7 +56,7 @@ def shift(path, bits, value):
     return cmd + bytes([0x6B, 2, 3 | ((value >> (bits - 1) & 1) << 7)])
 
 
-def sample(reply, bits):
+def sample(reply: bytes, bits: int) -> int:
     n, rem = divmod(bits - 1, 8)
     word = int.from_bytes(reply[:n], "little")
     if rem:
@@ -52,15 +64,18 @@ def sample(reply, bits):
     return word | ((reply[-1] >> 5 & 1) << (bits - 1))
 
 
-class Loader:
-    def __init__(self, cable, ids):
+C = TypeVar("C", bound=CableIO)
+
+
+class Loader(Generic[C]):
+    def __init__(self, cable: C, ids: list[int]) -> None:
         self.cable = cable
         self.arm = int(ids == [ARM, FPGA])
 
-    def select(self, op):
+    def select(self, op: int) -> bytes:
         return shift(IR, 10 + 4 * self.arm, op | (0x3C00 if self.arm else 0)) + IDLE7
 
-    def scans(self, op, width, values, select=True):
+    def scans(self, op: int, width: int, values: list[int], select: bool = True) -> list[int]:
         bits = 39
         pad = bits - width - self.arm
         step = (bits + 6) // 8 + 1
@@ -78,7 +93,7 @@ class Loader:
             sample(rx[i : i + step], bits) & ((1 << width) - 1) for i in range(start, len(rx), step)
         ]
 
-    def command(self, words, drain=False):
+    def command(self, words: list[int], drain: bool = False) -> list[int] | None:
         self.scans(COMMAND, 34, [0, *words, 0, 0])
         data = []
         # The ARM TAP can leave the chain while polling command 5.
@@ -87,7 +102,7 @@ class Loader:
         for attempt in range(128):
             batch = self.scans(RESPONSE, 34, [0] * 128, select=attempt == 0)
             if drain:
-                return
+                return None
             for v in batch:
                 if v & 1:
                     data.append(v >> 2)
@@ -97,7 +112,7 @@ class Loader:
                 break
         raise TimeoutError(f"SDM timeout on {words[0]:#x}, last reply {batch[-1]:#x}")
 
-    def request(self):
+    def request(self) -> None:
         for _ in range(2):
             self.scans(0x017, 32, [0])
         self.command([0x300000000, 0x200000000], drain=True)
@@ -121,7 +136,7 @@ class Loader:
                 if time.monotonic() >= deadline:
                     raise
 
-    def flow(self, first):
+    def flow(self, first: int) -> tuple[int, bool]:
         deadline = time.monotonic() + 3
         request = first
         for i in range(512):
@@ -136,7 +151,7 @@ class Loader:
                 break
         raise TimeoutError(f"configuration busy, last flow {value:#x}")
 
-    def block(self, payload, extra):
+    def block(self, payload: bytes | bytearray, extra: int) -> None:
         self.cable.write(self.select(PROGRAM) + FLUSH)
         if sample(self.cable.read(3), 10 + 4 * self.arm) != (0x401 if self.arm else 1):
             raise ValueError("chain changed before programming block")
@@ -153,7 +168,7 @@ class Loader:
             extra = 0
         self.cable.write(bytes([0x4B, 2, 3 | (extra << 7)]) + IDLE7)
 
-    def transfer(self, image, mhz=1):
+    def transfer(self, image: bytes | bytearray, mhz: int = 1) -> list[int]:
         offset, _ = self.flow(7)
         if offset:
             raise ValueError(f"unexpected initial offset {offset:#x}")
@@ -174,6 +189,7 @@ class Loader:
             size = max(4096, size // 2) if busy or stalled else min(524288, size * 2)
             offset = accepted
         status = self.command([0x200000004])
+        assert status is not None
         # Phase 1 may still report CONFIG. Require nSTATUS and CONF_DONE
         # with SEU_ERROR clear. INIT_DONE belongs to the later fabric load.
         if (
@@ -188,7 +204,7 @@ class Loader:
         return status
 
 
-def boot(cable, image, *, mhz=1):
+def boot(cable: CableIO, image: bytes | bytearray, *, mhz: int = 1) -> list[int]:
     if mhz not in (1, 15):
         raise ValueError("transfer clock must be 1 or 15 MHz")
     check_image(image)

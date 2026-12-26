@@ -1,8 +1,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
-import de25_jtag as j
 from test_scan import REPLY, SINGLE
+
+import de25_jtag as j
 
 TOKEN = 0x695418DA
 WORDS = [0x6000, 0, 0x1A0300, 0xC0000089, 3, 0, 15]

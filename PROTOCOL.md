@@ -698,7 +698,7 @@ inputs. The UART recording below establishes that SPL started.
 
 ### IDCODE and CONFIG_STATUS
 
-With the C driver at `2ffbdad`, recording `20261225-234244-h9ca8bdb`
+With the C driver at `ba8a030`, recording `20261225-234244-h9ca8bdb`
 covers two invocations, an IDCODE scan and a status query. The chain
 was Arm `4ba06477`, FPGA `4362c0dd`. The seven returned words were
 `00006000 00000000 001a0300 c0000089 00000003 00000000 0000000f`,
@@ -739,7 +739,7 @@ The final CONFIG_STATUS reply was
 
     00006000 10000000 001a0300 c0000089 00000001 00000000 0000000f
 
-The executable at `2ffbdad` reported a failure because it required
+The executable at `ba8a030` reported a failure because it required
 IDLE. The UART recorded the June 2025 SPL, successful calibration
 and initialization of 1 GiB LPDDR4, successful FIT checks and full
 U-Boot from MMC1. This establishes a successful phase 1 boot with
